@@ -1,0 +1,32 @@
+name: Hotfix
+description: Report an urgent error in production
+title: "fix: "
+labels: ["hotfix"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Affected production version
+      placeholder: v1.2.0
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Impact and urgency
+      description: Who is affected, how severely, and is there a workaround?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Use fictitious data and never include secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and traces
+      description: Remove secrets and personal data before pasting.
+      render: text
