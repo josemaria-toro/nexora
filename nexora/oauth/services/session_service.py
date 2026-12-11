@@ -1,0 +1,284 @@
+import hashlib
+import hmac
+import logging
+import secrets
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+from nexora.cryptography import BaseCipher
+from nexora.oauth.models.session_model import SessionModel
+from nexora.oauth.options.session_options import SessionOptions
+from nexora.oauth.repositories.sessions_repository import SessionsRepository
+from nexora.oauth.services.login_start import LoginStart
+from nexora.oauth.values.session_status import SessionStatus
+
+logger = logging.getLogger(__name__)
+
+
+class SessionService:
+    """The lifecycle of the logins and the sessions.
+
+    A login starts as a ``PENDING`` session, becomes ``ACTIVE`` when it ends and is
+    identified by an opaque cookie value. The database keeps only the SHA-256 of the
+    cookie, the state and the nonce, and the code verifier and the tokens encrypted.
+    Nothing secret is written to a log or an error.
+
+    Like the repository it uses, it flushes but never commits: the caller owns the
+    transaction (see ``UnitOfWork``).
+
+    Args:
+        sessions: The repository of the sessions.
+        cipher: The cipher of the code verifier and the tokens.
+        options: The durations of the sessions.
+        clock: Function that returns the current time as a timezone-aware UTC
+            ``datetime``; the system clock when it is ``None``.
+    """
+
+    def __init__(
+        self,
+        sessions: SessionsRepository,
+        cipher: BaseCipher,
+        options: SessionOptions,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
+        self._sessions = sessions
+        self._cipher = cipher
+        self._options = options
+        self._clock = clock or self._utc_now
+
+    async def activate(
+        self,
+        session: SessionModel,
+        *,
+        subject: str,
+        user_name: str | None,
+        user_email: str | None,
+        access_token: str,
+        refresh_token: str | None,
+        access_token_lifetime: timedelta,
+    ) -> str:
+        """Turn a pending session into an active one when the login ends.
+
+        Args:
+            session: The pending session.
+            subject: The identifier of the user in the identity provider.
+            user_name: The name of the user, if known.
+            user_email: The email of the user, if known.
+            access_token: The access token.
+            refresh_token: The refresh token, if one was issued.
+            access_token_lifetime: How long the access token is valid.
+
+        Returns:
+            The value of the session cookie. It is given only here: the database
+            keeps its hash.
+        """
+        now = self._clock()
+        cookie_value = secrets.token_urlsafe(32)
+        absolute = now + self._options.absolute_timeout
+        await self._sessions.activate(
+            session,
+            token_hash=self._hash(cookie_value),
+            subject=subject,
+            user_name=user_name,
+            user_email=user_email,
+            access_token_encrypted=self._cipher.encrypt(access_token),
+            refresh_token_encrypted=(
+                None if refresh_token is None else self._cipher.encrypt(refresh_token)
+            ),
+            access_token_expires_at=now + access_token_lifetime,
+            idle_expires_at=min(now + self._options.idle_timeout, absolute),
+            absolute_expires_at=absolute,
+            now=now,
+        )
+        logger.debug("Session activated: id=%s", session.id)
+        return cookie_value
+
+    def access_token(self, session: SessionModel) -> str | None:
+        """Return the decrypted access token of an active session."""
+        encrypted = session.access_token_encrypted
+        return None if encrypted is None else self._cipher.decrypt(encrypted)
+
+    async def authenticate(self, cookie_value: str) -> SessionModel | None:
+        """Return the session of a cookie value if it is valid.
+
+        Args:
+            cookie_value: The value of the session cookie.
+
+        Returns:
+            The session, only when it is active and neither its idle nor its
+            absolute expiration has passed; ``None`` when the cookie is unknown or
+            the session is expired or invalidated.
+        """
+        session = await self._sessions.find_by_token_hash(self._hash(cookie_value))
+        if session is None or session.status != SessionStatus.ACTIVE:
+            return None
+        if self._expired(session, self._clock()):
+            return None
+        return session
+
+    async def close_user_sessions(self, application_id: UUID, subject: str) -> int:
+        """Delete every session of a user in an application.
+
+        Returns:
+            The number of sessions deleted.
+        """
+        count = await self._sessions.delete_by_subject(application_id, subject)
+        logger.debug(
+            "User sessions closed: application_id=%s count=%s", application_id, count
+        )
+        return count
+
+    def code_verifier(self, session: SessionModel) -> str | None:
+        """Return the decrypted code verifier of a pending session."""
+        encrypted = session.code_verifier_encrypted
+        return None if encrypted is None else self._cipher.decrypt(encrypted)
+
+    async def delete_expired(self) -> int:
+        """Delete the invalidated sessions and those whose expiration has passed.
+
+        Returns:
+            The number of sessions deleted.
+        """
+        count = await self._sessions.delete_expired(self._clock())
+        logger.debug("Expired sessions deleted: count=%s", count)
+        return count
+
+    async def find_pending(self, state: str) -> SessionModel | None:
+        """Return the pending session of a state.
+
+        Returns:
+            The session, only when it is still ``PENDING`` and the login duration
+            has not passed; ``None`` otherwise.
+        """
+        session = await self._sessions.find_by_state_hash(self._hash(state))
+        if session is None or session.status != SessionStatus.PENDING:
+            return None
+        if self._expired(session, self._clock()):
+            return None
+        return session
+
+    async def invalidate(self, session: SessionModel) -> None:
+        """Invalidate a session: it stops authenticating and is deleted later."""
+        await self._sessions.invalidate(session)
+        logger.debug("Session invalidated: id=%s", session.id)
+
+    async def lock_for_refresh(self, session: SessionModel) -> SessionModel | None:
+        """Lock an active session so that only one request refreshes its tokens.
+
+        Returns:
+            The locked session, or ``None`` when another request holds the lock or
+            the session is no longer active.
+        """
+        return await self._sessions.lock_for_refresh(session.id)
+
+    def needs_refresh(self, session: SessionModel) -> bool:
+        """Tell whether the access token expires within the refresh window."""
+        expires_at = session.access_token_expires_at
+        if expires_at is None:
+            return False
+        return self._aware(expires_at) - self._clock() <= self._options.refresh_window
+
+    def nonce_matches(self, session: SessionModel, nonce: str) -> bool:
+        """Tell whether a nonce is the one of a pending session."""
+        stored = session.nonce_hash
+        return stored is not None and hmac.compare_digest(stored, self._hash(nonce))
+
+    def refresh_token(self, session: SessionModel) -> str | None:
+        """Return the decrypted refresh token, or ``None`` when there is none."""
+        encrypted = session.refresh_token_encrypted
+        return None if encrypted is None else self._cipher.decrypt(encrypted)
+
+    async def start_login(
+        self, application_id: UUID, redirect_url: str, ip_address: str
+    ) -> LoginStart:
+        """Start a login by creating a pending session.
+
+        Args:
+            application_id: The identifier of the application.
+            redirect_url: The frontend URL to return to when the login ends.
+            ip_address: The address of the client.
+
+        Returns:
+            The pending session and the state, nonce and code verifier, which are
+            given only here.
+        """
+        now = self._clock()
+        state = secrets.token_urlsafe(32)
+        nonce = secrets.token_urlsafe(32)
+        verifier = secrets.token_urlsafe(64)
+        expires_at = now + self._options.login_timeout
+        session = await self._sessions.insert(
+            SessionModel(
+                application_id=application_id,
+                status=SessionStatus.PENDING,
+                redirect_url=redirect_url,
+                ip_address=ip_address,
+                state_hash=self._hash(state),
+                nonce_hash=self._hash(nonce),
+                code_verifier_encrypted=self._cipher.encrypt(verifier),
+                idle_expires_at=expires_at,
+                absolute_expires_at=expires_at,
+            )
+        )
+        logger.debug("Login started: id=%s", session.id)
+        return LoginStart(session, state, nonce, verifier)
+
+    async def store_tokens(
+        self,
+        session: SessionModel,
+        *,
+        access_token: str,
+        refresh_token: str | None,
+        access_token_lifetime: timedelta,
+    ) -> None:
+        """Store the tokens of a refresh; the refresh token stays if none came."""
+        now = self._clock()
+        await self._sessions.store_tokens(
+            session,
+            access_token_encrypted=self._cipher.encrypt(access_token),
+            refresh_token_encrypted=(
+                None if refresh_token is None else self._cipher.encrypt(refresh_token)
+            ),
+            access_token_expires_at=now + access_token_lifetime,
+            now=now,
+        )
+        logger.debug("Session tokens refreshed: id=%s", session.id)
+
+    async def touch(self, session: SessionModel) -> None:
+        """Record the activity of a session and extend its idle expiration.
+
+        It does nothing until the activity interval has passed since the last
+        activity, and the idle expiration never goes beyond the absolute one.
+        """
+        now = self._clock()
+        last = session.last_activity_at
+        if (
+            last is not None
+            and now - self._aware(last) < self._options.activity_interval
+        ):
+            return
+        absolute = self._aware(session.absolute_expires_at)
+        await self._sessions.touch(
+            session,
+            idle_expires_at=min(now + self._options.idle_timeout, absolute),
+            now=now,
+        )
+
+    def _expired(self, session: SessionModel, now: datetime) -> bool:
+        return (
+            self._aware(session.idle_expires_at) <= now
+            or self._aware(session.absolute_expires_at) <= now
+        )
+
+    @staticmethod
+    def _aware(value: datetime) -> datetime:
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+    @staticmethod
+    def _hash(value: str) -> str:
+        return hashlib.sha256(value.encode()).hexdigest()
+
+    @staticmethod
+    def _utc_now() -> datetime:
+        return datetime.now(UTC)

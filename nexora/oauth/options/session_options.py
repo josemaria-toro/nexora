@@ -1,0 +1,107 @@
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Literal, Self
+
+from nexora.configuration import BaseConfigurationProvider
+from nexora.errors import ConfigurationError, NotFoundError
+
+
+@dataclass(frozen=True)
+class SessionOptions:
+    """Durations and cookie settings of the sessions.
+
+    Args:
+        idle_timeout: The time without activity after which a session expires.
+        absolute_timeout: The time after which a session expires whatever its
+            activity; the idle timeout cannot be longer.
+        login_timeout: The time a login in progress can last.
+        refresh_window: How long before the expiration of the access token it is
+            refreshed.
+        activity_interval: The minimum time between two extensions of a session.
+        cookie_name: The name of the session cookie.
+        cookie_secure: Whether the cookie is only sent over HTTPS.
+        cookie_same_site: The ``SameSite`` attribute of the cookie.
+
+    Raises:
+        ConfigurationError: If a duration is not positive or the idle timeout is
+            longer than the absolute one.
+    """
+
+    idle_timeout: timedelta = timedelta(minutes=30)
+    absolute_timeout: timedelta = timedelta(hours=8)
+    login_timeout: timedelta = timedelta(minutes=10)
+    refresh_window: timedelta = timedelta(minutes=5)
+    activity_interval: timedelta = timedelta(seconds=60)
+    cookie_name: str = "__Host-session"
+    cookie_secure: bool = True
+    cookie_same_site: Literal["lax", "strict"] = "lax"
+
+    def __post_init__(self) -> None:
+        durations = (
+            self.idle_timeout,
+            self.absolute_timeout,
+            self.login_timeout,
+            self.refresh_window,
+            self.activity_interval,
+        )
+        if any(duration <= timedelta(0) for duration in durations):
+            raise ConfigurationError("The session durations must be positive")
+        if self.idle_timeout > self.absolute_timeout:
+            raise ConfigurationError(
+                "The idle timeout cannot be longer than the absolute timeout"
+            )
+        if not self.cookie_name:
+            raise ConfigurationError("The cookie name cannot be empty")
+        if self.cookie_same_site not in ("lax", "strict"):
+            raise ConfigurationError("The cookie SameSite must be lax or strict")
+
+    @classmethod
+    def from_configuration(cls, provider: BaseConfigurationProvider) -> Self:
+        """Read the options from the keys ``oauth:session:*`` of a provider.
+
+        The durations are in seconds (``idleTimeoutSeconds``,
+        ``absoluteTimeoutSeconds``, ``loginTimeoutSeconds``,
+        ``refreshWindowSeconds`` and ``activityIntervalSeconds``) and the cookie in
+        ``cookieName``, ``cookieSecure`` and ``cookieSameSite``. A key that is
+        missing keeps its default.
+
+        Args:
+            provider: The configuration provider.
+
+        Returns:
+            The options.
+
+        Raises:
+            ConfigurationError: If the resulting options are not valid.
+        """
+        defaults = cls()
+
+        def seconds(name: str, default: timedelta) -> timedelta:
+            try:
+                return timedelta(
+                    seconds=provider.get_value(f"oauth:session:{name}Seconds", int)
+                )
+            except NotFoundError:
+                return default
+
+        def text(name: str, default: str) -> str:
+            try:
+                return provider.get_value(f"oauth:session:{name}")
+            except NotFoundError:
+                return default
+
+        try:
+            secure = provider.get_value("oauth:session:cookieSecure", bool)
+        except NotFoundError:
+            secure = defaults.cookie_secure
+        same_site = text("cookieSameSite", defaults.cookie_same_site).lower()
+        return cls(
+            idle_timeout=seconds("idleTimeout", defaults.idle_timeout),
+            absolute_timeout=seconds("absoluteTimeout", defaults.absolute_timeout),
+            login_timeout=seconds("loginTimeout", defaults.login_timeout),
+            refresh_window=seconds("refreshWindow", defaults.refresh_window),
+            activity_interval=seconds("activityInterval", defaults.activity_interval),
+            cookie_name=text("cookieName", defaults.cookie_name),
+            cookie_secure=secure,
+            cookie_same_site=same_site,  # type: ignore[arg-type]
+        )
