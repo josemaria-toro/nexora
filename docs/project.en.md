@@ -109,6 +109,7 @@ classDiagram
     class BaseCache {
         <<abstract>>
         +add(key, value, ttl) None
+        +set(key, value, ttl) None
         +get(key, expected_type) T
         +remove(key) None
     }
@@ -293,11 +294,16 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.diagnostics` component: W3C Trace Context activities (`Activity`, `ActivityContext`, `ActivityTraceFlags`) with a current activity per execution context.
 - `nexora.cryptography` component: the `BaseCipher` contract and the AES-256-GCM cipher (`Aes256GcmCipher`).
 - `nexora.cache` component: the `BaseCache` contract and an in-memory cache (`InMemoryCache`) with expiry and background cleanup.
+- `nexora.cache`: `BaseCache.set` (and `InMemoryCache.set`) stores a value under a key replacing the existing element, with the capacity check applied only to new keys. Third-party `BaseCache` implementations must now implement `set`.
 - `nexora.persistence` component: database access over SQLAlchemy (`Database`, `UnitOfWork`), `BaseModel`, `BaseRepository` and pagination (`Page`).
 - `nexora.logging` component: console and flat-file loggers (`ConsoleLogger`, `FlatFileLogger`) with size-based rotation and trace context.
 - `nexora.configuration` component: configuration provider built from environment variables, JSON files and the database, with encrypted secrets and typed reads.
 - `nexora.oauth` sessions: server-side sessions with an opaque cookie (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), applications and their repositories.
 - `nexora.oauth` Entra ID login: identity provider client (`EntraIdClient`) and the login, callback and logout router (`OAuthEntraIDRouter`).
+
+### Changed
+- `nexora.cache`: `InMemoryCache` keeps a lower bound of the earliest expiry and skips the scan for expired elements while none can have expired, so adding to a full cache of live elements no longer scans every element on each call.
+- `nexora.oauth` Entra ID login: the signing keys are cached with a single `BaseCache.set`, so a failed cache write no longer drops the previously cached keys.
 
 ### Fixed
 - `nexora.core`: `Convert` raises only `TypeCastError`, also for integers above the float range, integers of thousands of digits and deeply nested JSON lists; `to_float` and `to_decimal` reject `nan`, infinity and `sNaN`, and `to_integer` accepts only text made of an optional sign and ASCII digits.
