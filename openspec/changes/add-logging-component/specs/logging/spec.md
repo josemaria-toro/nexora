@@ -64,7 +64,7 @@ Line breaks (`\r`, `\n`) in the message and in the logger name MUST be escaped a
 
 #### Scenario: Unformattable message
 - **WHEN** the record's arguments do not match its message
-- **THEN** no exception reaches the caller
+- **THEN** no exception reaches the caller and nothing is written
 
 #### Scenario: Abstract base
 - **WHEN** `BaseLogger` is instantiated directly
@@ -104,7 +104,7 @@ Line breaks (`\r`, `\n`) in the message and in the logger name MUST be escaped a
 - **THEN** `path` is the directory joined with `x.txt`
 
 #### Scenario: Invalid values
-- **WHEN** options are created with `file_name="a/b.log"` or `max_bytes=0`
+- **WHEN** options are created with `file_name="a/b.log"`, `max_bytes=0`, an empty directory or `min_severity="loud"`
 - **THEN** `ConfigurationError` is raised
 
 ### Requirement: Flat file writing
@@ -118,12 +118,16 @@ Line breaks (`\r`, `\n`) in the message and in the logger name MUST be escaped a
 - **WHEN** the logger is created on a file with content and a record is logged
 - **THEN** the content is kept and the line is appended
 
+#### Scenario: Close
+- **WHEN** `close` is called
+- **THEN** the file is closed
+
 #### Scenario: Unusable path
 - **WHEN** the file name refers to an existing directory
 - **THEN** `ConfigurationError` is raised
 
 ### Requirement: Flat file rotation
-When the next line would make the active file exceed `max_bytes` (counted in UTF-8 bytes) and the file is not empty, `FlatFileLogger` SHALL rename the file to `<stem>.<n><suffix>`, where n is the highest existing number in the directory plus one, and start a new file with the configured name. A line larger than `max_bytes` MUST be written whole, alone in its file. If renaming fails, the error SHALL go to `handleError` and writing MUST continue in the current file.
+When the next line would push a non-empty active file past `max_bytes` (UTF-8 bytes), `FlatFileLogger` SHALL rename the file to `<stem>.<n><suffix>`, where n is one more than the highest number in the directory or already used, and start a new file with the configured name. A line larger than `max_bytes` MUST be written whole, alone in its file. If renaming fails, the error SHALL go to `handleError` and writing MUST continue in the current file.
 
 #### Scenario: Rotation
 - **WHEN** the next record does not fit in the active file
@@ -136,6 +140,10 @@ When the next line would make the active file exceed `max_bytes` (counted in UTF
 #### Scenario: Numbering after restart
 - **WHEN** a new logger starts in a directory containing `app.3.log`
 - **THEN** the next rotation produces `app.4.log`
+
+#### Scenario: Full file at start
+- **WHEN** the active file already exceeds `max_bytes` when the logger starts and a record is logged
+- **THEN** the old content is rotated whole and the record goes to a new `app.log`
 
 #### Scenario: Name without extension
 - **WHEN** the file name is `app` and rotation happens
