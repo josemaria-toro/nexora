@@ -19,7 +19,10 @@ class VersionedModel(BaseModel):
 
     __abstract__ = True
 
-    version: Mapped[int] = mapped_column(nullable=False)
+    version: Mapped[int] = mapped_column(
+        nullable=False,
+        comment="Row version for optimistic concurrency; incremented on every update",
+    )
 
     @declared_attr.directive
     def __mapper_args__(cls) -> dict[str, object]:  # noqa: N805

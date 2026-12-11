@@ -32,3 +32,8 @@ def test_the_constraints_are_named_after_the_convention() -> None:
         if constraint.name != "pk_orders"
     ]
     assert unique == ["uq_orders_reference"]
+
+
+def test_the_common_columns_have_a_comment() -> None:
+    for name in ("id", "created_at", "updated_at"):
+        assert ORDERS_TABLE.c[name].comment

@@ -40,11 +40,15 @@ class SessionModel(BaseModel):
         Index("ix_sessions_subject", "subject"),
         Index("ix_sessions_idle_expires_at", "idle_expires_at"),
         Index("ix_sessions_absolute_expires_at", "absolute_expires_at"),
-        {"schema": "public"},
+        {
+            "schema": "public",
+            "comment": "Logins in progress and sessions of the users.",
+        },
     )
 
     application_id: Mapped[UUID] = mapped_column(
-        ForeignKey("public.applications.id", ondelete="RESTRICT")
+        ForeignKey("public.applications.id", ondelete="RESTRICT"),
+        comment="Application the session belongs to; it cannot be deleted while used",
     )
     status: Mapped[str] = mapped_column(
         String, comment="PENDING (login in progress), ACTIVE or INVALIDATED"
@@ -53,7 +57,8 @@ class SessionModel(BaseModel):
         comment="Frontend URL to return to when the login ends"
     )
     ip_address: Mapped[str] = mapped_column(
-        String(45), comment="Address of the client that started the login"
+        String(45),
+        comment="Address of the client that started the login. Personal data.",
     )
     state_hash: Mapped[str | None] = mapped_column(
         unique=True, default=None, comment="SHA-256 of the state of the login"
@@ -72,13 +77,14 @@ class SessionModel(BaseModel):
         unique=True, default=None, comment="SHA-256 of the value of the session cookie"
     )
     subject: Mapped[str | None] = mapped_column(
-        default=None, comment="Identifier of the user in the identity provider"
+        default=None,
+        comment="Identifier of the user in the identity provider. Personal data.",
     )
     user_name: Mapped[str | None] = mapped_column(
-        default=None, comment="Name of the user; null when unknown"
+        default=None, comment="Name of the user; null when unknown. Personal data."
     )
     user_email: Mapped[str | None] = mapped_column(
-        default=None, comment="Email of the user; null when unknown"
+        default=None, comment="Email of the user; null when unknown. Personal data."
     )
     access_token_encrypted: Mapped[str | None] = mapped_column(
         default=None, comment="Encrypted access token"

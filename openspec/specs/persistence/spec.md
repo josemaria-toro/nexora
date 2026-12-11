@@ -7,11 +7,15 @@ Provide asynchronous database access over SQLAlchemy: a validated database confi
 ## Requirements
 
 ### Requirement: Base model with common columns and naming convention
-The system SHALL provide `BaseModel`, an abstract declarative base whose tables have a UUID primary key `id` and the non-null, timezone-aware columns `created_at` and `updated_at`. Constraints and indexes MUST be named `pk_`, `fk_`, `uq_`, `ck_` or `ix_` followed by the table and column names.
+The system SHALL provide `BaseModel`, an abstract declarative base whose tables have a UUID primary key `id` and the non-null, timezone-aware columns `created_at` and `updated_at`, each with a column comment. Constraints and indexes MUST be named `pk_`, `fk_`, `uq_`, `ck_` or `ix_` followed by the table and column names.
 
 #### Scenario: Common columns
 - **WHEN** a model inherits from `BaseModel`
 - **THEN** its table has primary key `id` of UUID type and `created_at` and `updated_at` as `DateTime(timezone=True)` with nullable false
+
+#### Scenario: Common column comments
+- **WHEN** a model inherits from `BaseModel`
+- **THEN** its columns `id`, `created_at` and `updated_at` have a non-empty comment
 
 #### Scenario: Constraint names
 - **WHEN** the table `orders` has a unique column `reference`
@@ -214,11 +218,11 @@ The system SHALL provide `BaseRepository[M]`, which takes its model from the gen
 - **THEN** `ArgumentError` is raised instead of `ConflictError` and the session remains usable
 
 ### Requirement: Versioned model for optimistic concurrency
-The system SHALL provide the abstract `VersionedModel`, a `BaseModel` that adds the non-null integer column `version`, set to 1 on insert and incremented by every update through the SQLAlchemy `version_id_col` mechanism. Models that do not inherit from it MUST NOT get the column or any version check.
+The system SHALL provide the abstract `VersionedModel`, a `BaseModel` that adds the non-null integer column `version`, with a column comment, set to 1 on insert and incremented by every update through the SQLAlchemy `version_id_col` mechanism. Models that do not inherit from it MUST NOT get the column or any version check.
 
 #### Scenario: Version column
 - **WHEN** a model inherits from `VersionedModel`
-- **THEN** its table has the column `version` as an integer with nullable false
+- **THEN** its table has the column `version` as an integer with nullable false and a non-empty comment
 
 #### Scenario: First version
 - **WHEN** a versioned model is inserted

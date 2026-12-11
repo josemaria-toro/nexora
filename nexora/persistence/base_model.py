@@ -14,7 +14,8 @@ class BaseModel(DeclarativeBase):
     ``pk_``, ``fk_``, ``uq_``, ``ck_`` and ``ix_`` followed by the table and columns.
 
     A model inherits from it and defines ``__tablename__`` and the schema in
-    ``__table_args__ = {"schema": "<schema>"}``.
+    ``__table_args__ = {"schema": "<schema>", "comment": "<purpose>"}``, so the
+    table has a comment.
     """
 
     __abstract__ = True
@@ -29,6 +30,12 @@ class BaseModel(DeclarativeBase):
         }
     )
 
-    id: Mapped[UUID] = mapped_column(primary_key=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    id: Mapped[UUID] = mapped_column(
+        primary_key=True, comment="Primary key, a UUID set by the application"
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), comment="Creation instant, with time zone"
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), comment="Instant of the last update, with time zone"
+    )

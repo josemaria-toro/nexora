@@ -211,3 +211,9 @@ The system SHALL represent each loaded value as an immutable `Entry` (key, value
 #### Scenario: Rejected key
 - **WHEN** `KeyNormalizer.normalize("Session:bad key")` fails with DEBUG logging enabled
 - **THEN** one DEBUG and one WARNING record are logged and neither contains `bad key`
+### Requirement: Settings table comments
+The system SHALL declare a comment on the `settings` table and on each of its columns: `key` (form `section:key`), `value` (text; base64 of nonce and ciphertext when `is_secret` is true) and `is_secret` (the value is encrypted with the master key).
+
+#### Scenario: Table and column comments
+- **WHEN** the metadata of `SettingModel` is inspected
+- **THEN** the table and each of its columns, including `id`, `created_at` and `updated_at`, have a non-empty comment

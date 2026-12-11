@@ -91,3 +91,7 @@ async def test_a_change_between_load_and_flush_raises_conflict(
     created.status = "A"
     with pytest.raises(ConflictError):
         await tickets.update(created)
+
+
+def test_the_version_column_has_a_comment() -> None:
+    assert TICKETS_TABLE.c.version.comment
