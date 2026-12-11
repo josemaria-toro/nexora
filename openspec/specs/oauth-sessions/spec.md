@@ -126,7 +126,7 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 - **THEN** it returns the number of the first four kinds and only the valid sessions remain
 
 ### Requirement: Session options
-`SessionOptions` SHALL provide defaults (idle 30 minutes, absolute 8 hours, login 10 minutes, refresh window 5 minutes, activity interval 60 seconds, 30 pending logins per address, cookie `__Host-session`, secure, `lax`) and MUST raise `ConfigurationError` for invalid values, including an `activity_interval` above half of `idle_timeout` and a limit below 1. `from_configuration` SHALL read the keys `oauth:session:*` (the limit in `maxPendingLoginsPerAddress`), keeping the default of missing keys.
+`SessionOptions` SHALL provide defaults (idle 30 min, absolute 8 h, login 10 min, refresh window 5 min, activity interval 60 s, 30 pending logins, cookie `__Host-session`, secure, `lax`) and MUST raise `ConfigurationError`: an `activity_interval` above half of `idle_timeout`, a limit below 1, or a `__Host-`/`__Secure-` cookie name without `cookie_secure`. `from_configuration` SHALL read `oauth:session:*`, keeping the defaults.
 
 #### Scenario: Invalid durations
 - **WHEN** `SessionOptions` is built with `idle_timeout` longer than `absolute_timeout`, or any duration that is zero or negative
@@ -147,6 +147,10 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 #### Scenario: Invalid cookie settings
 - **WHEN** the cookie name is empty or the SameSite is not `lax` or `strict`
 - **THEN** `ConfigurationError` is raised
+
+#### Scenario: Prefixed cookie name without secure
+- **WHEN** the cookie name starts with `__Host-` or `__Secure-` and `cookie_secure` is false, directly or through `from_configuration`
+- **THEN** `ConfigurationError` is raised naming the option and not the value, while an unprefixed name with `cookie_secure` false is accepted
 
 #### Scenario: Limit of pending logins
 - **WHEN** `SessionOptions` is built without the limit, with a limit below 1, or `from_configuration` reads `maxPendingLoginsPerAddress`
@@ -308,6 +312,7 @@ The session repositories and `SessionService` lookups SHALL trace their flow at 
 #### Scenario: Default in use
 - **WHEN** `SessionOptions.from_configuration` finds no `oauth:session:idleTimeoutSeconds`
 - **THEN** a WARNING `Using the default: key=oauth:session:idleTimeoutSeconds` is logged
+
 ### Requirement: OAuth table comments
 The system SHALL declare a comment on the tables `applications`, `application_domains` and `sessions` and on every column, including foreign keys. The comment of each personal-data column of `sessions` (`ip_address`, `subject`, `user_name`, `user_email`) MUST state that it holds personal data.
 

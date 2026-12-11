@@ -7,6 +7,7 @@ import pytest
 from nexora.configuration import ConfigurationBuilder
 from nexora.errors import ConfigurationError
 from nexora.oauth import SessionOptions, SessionStatus
+from tests.fakes.fake_configuration_provider import FakeConfigurationProvider
 
 
 def test_the_defaults_are_valid() -> None:
@@ -71,6 +72,37 @@ def test_the_cookie_must_have_a_name_and_a_valid_same_site() -> None:
         SessionOptions(cookie_name="")
     with pytest.raises(ConfigurationError):
         SessionOptions(cookie_same_site="none")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["__Host-session", "__Secure-sid"])
+def test_a_prefixed_cookie_name_requires_a_secure_cookie(name: str) -> None:
+    with pytest.raises(ConfigurationError, match="cookie_secure") as error:
+        SessionOptions(cookie_name=name, cookie_secure=False)
+
+    assert name not in str(error.value)
+    assert SessionOptions(cookie_name=name, cookie_secure=True).cookie_name == name
+
+
+def test_the_default_name_is_rejected_when_the_cookie_is_not_secure() -> None:
+    with pytest.raises(ConfigurationError):
+        SessionOptions(cookie_secure=False)
+
+
+def test_an_unprefixed_name_is_accepted_when_the_cookie_is_not_secure() -> None:
+    options = SessionOptions(cookie_name="sid", cookie_secure=False)
+
+    assert options.cookie_secure is False
+
+
+async def test_the_configuration_rejects_a_prefixed_name_without_secure() -> None:
+    provider = (
+        await ConfigurationBuilder({"APP_OAUTH__SESSION__COOKIE_SECURE": "false"})
+        .add_environment_variables("APP_")
+        .build()
+    )
+
+    with pytest.raises(ConfigurationError, match="cookie_secure"):
+        SessionOptions.from_configuration(provider)
 
 
 def test_it_is_immutable() -> None:
@@ -147,8 +179,6 @@ async def test_it_reads_the_limit_of_pending_logins_from_the_configuration() -> 
 def test_a_missing_key_logs_a_warning_with_the_key_and_no_value(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from tests.fakes.fake_configuration_provider import FakeConfigurationProvider
-
     provider = FakeConfigurationProvider({"oauth:session:cookieName": "sid"})
 
     with caplog.at_level(logging.DEBUG, logger="nexora.oauth.options"):
