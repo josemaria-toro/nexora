@@ -1,17 +1,21 @@
 from datetime import UTC, datetime
+from typing import cast
 from uuid import UUID
 
 import pytest
+from sqlalchemy import Table
 
 from nexora.errors import ArgumentError, ConflictError
 from nexora.oauth import (
     ApplicationDomainModel,
     ApplicationDomainsRepository,
+    ApplicationModel,
     ApplicationsRepository,
     SessionModel,
     SessionsRepository,
     SessionStatus,
 )
+from nexora.persistence import BaseModel
 from tests.oauth.conftest import application
 
 NOW = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
@@ -206,3 +210,21 @@ async def test_an_application_with_sessions_cannot_be_deleted(
         await applications.delete(created)
 
     assert (await applications.select(created.id)).id == created.id
+
+
+@pytest.mark.parametrize(
+    "model", [ApplicationModel, ApplicationDomainModel, SessionModel]
+)
+def test_every_table_and_column_has_a_comment(model: type[BaseModel]) -> None:
+    table = cast("Table", model.__table__)
+
+    assert table.comment
+    for column in table.c:
+        assert column.comment, f"{table.name}.{column.name}"
+
+
+@pytest.mark.parametrize("name", ["ip_address", "subject", "user_name", "user_email"])
+def test_the_personal_data_columns_are_marked(name: str) -> None:
+    table = cast("Table", SessionModel.__table__)
+
+    assert "Personal data" in str(table.c[name].comment)

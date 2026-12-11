@@ -14,7 +14,10 @@ class ApplicationModel(BaseModel):
     """
 
     __tablename__ = "applications"
-    __table_args__ = {"schema": "public"}  # noqa: RUF012
+    __table_args__ = {  # noqa: RUF012
+        "schema": "public",
+        "comment": "Clients that can authenticate against the identity provider.",
+    }
 
     client_id: Mapped[str] = mapped_column(
         unique=True, comment="Client identifier defined in the identity provider"
