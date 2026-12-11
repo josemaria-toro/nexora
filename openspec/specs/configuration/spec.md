@@ -163,7 +163,7 @@ The system SHALL represent each loaded value as an immutable `Entry` (key, value
 - **THEN** `build()` succeeds
 
 ### Requirement: Provider typed reads and secrets
-`ConfigurationProvider.get_value(key, value_type=str)` SHALL return the value converted to the type without decrypting it, and `get_secret` SHALL decrypt an encrypted text value with the cipher and convert it. Keys MUST be matched exactly. `get_secret` MUST raise `NotFoundError` only for an absent key. Values, secrets and encrypted texts MUST NOT appear in errors, logs or representations.
+`ConfigurationProvider.get_value(key, value_type=str)` SHALL return the value converted to the type without decrypting it, and `get_secret` SHALL decrypt an encrypted text value with the cipher, using the normalised key as the cipher context, and convert it. Keys MUST be matched exactly. `get_secret` MUST raise `NotFoundError` only for an absent key. Values, secrets and encrypted texts MUST NOT appear in errors, logs or representations.
 
 #### Scenario: Typed value
 - **WHEN** `get_value("session:idleTime", int)` is called for the text `30`
@@ -184,6 +184,14 @@ The system SHALL represent each loaded value as an immutable `Entry` (key, value
 #### Scenario: Secret is decrypted
 - **WHEN** `get_secret` is called for an encrypted entry and the cipher matches
 - **THEN** the clear text is returned, converted if a type is given
+
+#### Scenario: Legacy secret is decrypted
+- **WHEN** `get_secret` is called for an entry whose text was encrypted without a context
+- **THEN** the clear text is returned
+
+#### Scenario: Secret bound to another key
+- **WHEN** the text encrypted with the context of one key is stored under another key and `get_secret` is called for it
+- **THEN** `ConfigurationError` is raised without revealing any value
 
 #### Scenario: Missing secret
 - **WHEN** `get_secret` is called for a key that does not exist

@@ -102,8 +102,8 @@ classDiagram
 
     class BaseCipher {
         <<abstract>>
-        +encrypt(secret) str
-        +decrypt(token) str
+        +encrypt(secret, context) str
+        +decrypt(token, context) str
     }
     BaseCipher <|-- Aes256GcmCipher
 
@@ -303,10 +303,13 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Límite de logins de `nexora.oauth`: `SessionOptions.max_pending_logins_per_address` (por defecto 30, clave `oauth:session:maxPendingLoginsPerAddress`) limita los logins pendientes no caducados de una dirección de cliente; `GET /login` responde `429` `TOO_MANY_LOGINS` con `Retry-After`, y `SessionService.start_login` lanza el nuevo `RateLimitError` (código `rate_limit`) y registra un WARNING sin secretos. La comprobación no es atómica con la inserción, por lo que peticiones concurrentes pueden superar el límite por unas pocas, y no sustituye a un limitador de tasa delante del router.
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
 - `nexora.persistence`: concurrencia optimista opcional con `VersionedModel` (una columna `version`; `BaseRepository.update` lanza `ConflictError` cuando la `version` recibida está obsoleta o la fila cambió entretanto), y los campos opcionales de `DatabaseOptions` `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle` y `connect_timeout`, validados y pasados al motor.
+- `nexora.cryptography`: el formato de token versionado de `Aes256GcmCipher`: `encrypt(secret, context)` vincula el token a un contexto (base64 del byte de versión `0x01`, el nonce y el texto cifrado, con el contexto como datos asociados de AES-GCM) y `decrypt(token, context)` solo lo abre con ese mismo contexto. Sin contexto el formato no cambia.
 
 ### Changed
 - `nexora.cache`: `InMemoryCache` mantiene una cota inferior de la caducidad más próxima y omite el recorrido de elementos caducados mientras ninguno pueda haber caducado, de modo que añadir a una caché llena de elementos vivos ya no recorre todos los elementos en cada llamada.
 - Login con Entra ID de `nexora.oauth`: las claves de firma se guardan en caché con un único `BaseCache.set`, de modo que una escritura en caché fallida ya no elimina las claves guardadas anteriormente.
+- `nexora.cryptography`: `BaseCipher.encrypt` y `decrypt` reciben un `context` opcional; las implementaciones de terceros deben aceptarlo. Los tokens ya producidos (formato sin versión, que también usa `oauth-http-proxy`) se siguen descifrando, ignorando el contexto.
+- `nexora.configuration`: `get_secret` descifra con la clave normalizada como contexto, de modo que un secreto cifrado para una clave y copiado a otra se rechaza con `ConfigurationError`. Los secretos en el formato antiguo siguen funcionando pero quedan sin vincular hasta que se cifren de nuevo con su clave como contexto.
 
 ### Fixed
 - `nexora.core`: `Convert` lanza solo `TypeCastError`, también para enteros por encima del rango de `float`, enteros de miles de dígitos y listas JSON muy anidadas; `to_float` y `to_decimal` rechazan `nan`, infinito y `sNaN`, y `to_integer` acepta solo texto formado por un signo opcional y dígitos ASCII.

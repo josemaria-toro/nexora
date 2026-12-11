@@ -102,8 +102,8 @@ classDiagram
 
     class BaseCipher {
         <<abstract>>
-        +encrypt(secret) str
-        +decrypt(token) str
+        +encrypt(secret, context) str
+        +decrypt(token, context) str
     }
     BaseCipher <|-- Aes256GcmCipher
 
@@ -303,10 +303,13 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.oauth` login limit: `SessionOptions.max_pending_logins_per_address` (default 30, key `oauth:session:maxPendingLoginsPerAddress`) caps the unexpired pending logins of a client address; `GET /login` answers `429` `TOO_MANY_LOGINS` with `Retry-After`, and `SessionService.start_login` raises the new `RateLimitError` (code `rate_limit`) and logs a WARNING without secrets. The check is not atomic with the insert, so concurrent requests can exceed the limit by a few, and it does not replace a rate limiter in front of the router.
 - `nexora.oauth` Entra ID login: identity provider client (`EntraIdClient`) and the login, callback and logout router (`OAuthEntraIDRouter`).
 - `nexora.persistence`: optional optimistic concurrency with `VersionedModel` (a `version` column; `BaseRepository.update` raises `ConflictError` when the given `version` is stale or the row changed meanwhile), and the optional `DatabaseOptions` fields `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle` and `connect_timeout`, validated and passed to the engine.
+- `nexora.cryptography`: the versioned token format of `Aes256GcmCipher`: `encrypt(secret, context)` binds the token to a context (base64 of the version byte `0x01`, the nonce and the ciphertext, with the context as AES-GCM associated data) and `decrypt(token, context)` only opens it with that same context. Without a context the format is unchanged.
 
 ### Changed
 - `nexora.cache`: `InMemoryCache` keeps a lower bound of the earliest expiry and skips the scan for expired elements while none can have expired, so adding to a full cache of live elements no longer scans every element on each call.
 - `nexora.oauth` Entra ID login: the signing keys are cached with a single `BaseCache.set`, so a failed cache write no longer drops the previously cached keys.
+- `nexora.cryptography`: `BaseCipher.encrypt` and `decrypt` take an optional `context`; third-party implementations must accept it. Tokens already produced (format without version, also used by `oauth-http-proxy`) still decrypt, ignoring the context.
+- `nexora.configuration`: `get_secret` decrypts with the normalised key as context, so a secret encrypted for one key and copied to another key is rejected with `ConfigurationError`. Secrets in the old format keep working but stay unbound until they are encrypted again with their key as context.
 
 ### Fixed
 - `nexora.core`: `Convert` raises only `TypeCastError`, also for integers above the float range, integers of thousands of digits and deeply nested JSON lists; `to_float` and `to_decimal` reject `nan`, infinity and `sNaN`, and `to_integer` accepts only text made of an optional sign and ASCII digits.
