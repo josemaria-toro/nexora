@@ -288,5 +288,6 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 
 ### Added
 - Estructura inicial del proyecto: guías, configuración de OpenSpec, formularios de issues y empaquetado.
+- Componente `nexora.errors`: la raíz `BaseError` y los errores comunes, de argumentos, de criptografía, del proveedor de identidad y del contexto de traza.
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
