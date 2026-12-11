@@ -216,10 +216,11 @@ def test_a_failing_write_does_not_reach_the_caller(
 
 def test_close_releases_the_file(tmp_path: Path, make: Factory) -> None:
     logger = make()
+    stream = logger._stream
 
     logger.close()
 
-    assert logger._stream.closed
+    assert stream is not None and stream.closed
 
 
 def test_a_surrogate_in_the_format_is_written_as_an_escape(
@@ -306,7 +307,7 @@ def test_a_failing_listing_during_rotation_keeps_the_stream_open(
     logger.emit(record(LINE))
 
     assert len(reported) == 1
-    assert not logger._stream.closed
+    assert logger._stream is not None and not logger._stream.closed
     assert text(tmp_path / "app.log") == (LINE + "\n") * 2
 
 
@@ -441,6 +442,86 @@ def test_a_failed_rotation_keeps_writing_to_the_current_file(
     assert len(reported) == 1
     assert names(tmp_path) == ["app.log"]
     assert text(tmp_path / "app.log") == (LINE + "\n") * 2
+
+
+def test_a_failed_rename_restarts_the_size_count(
+    tmp_path: Path, make: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make(format=SHORT, max_bytes=25)
+    reported: list[logging.LogRecord] = []
+    monkeypatch.setattr(logger, "handleError", reported.append)
+    logger.emit(record(LINE))
+    logger.emit(record(LINE))
+    calls: list[object] = []
+
+    def failing(self: Path, target: object) -> Path:
+        calls.append(target)
+        raise OSError("denied")
+
+    monkeypatch.setattr(Path, "rename", failing)
+    logger.emit(record(LINE))
+    logger.emit(record(LINE))
+
+    assert len(calls) == 1
+    assert len(reported) == 1
+    assert text(tmp_path / "app.log") == (LINE + "\n") * 4
+
+
+def test_a_failed_reopen_is_reported_and_the_next_record_reopens_the_file(
+    tmp_path: Path, make: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make(format=SHORT, max_bytes=10)
+    reported: list[logging.LogRecord] = []
+    monkeypatch.setattr(logger, "handleError", reported.append)
+    logger.emit(record(LINE))
+    real = logger._open
+    attempts: list[int] = []
+
+    def failing() -> object:
+        attempts.append(1)
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(logger, "_open", failing)
+    logger.emit(record(LINE))
+    logger.emit(record(LINE))
+
+    assert len(reported) == 2
+    assert len(attempts) == 2
+    assert logger._stream is None
+
+    monkeypatch.setattr(logger, "_open", real)
+    logger.emit(record(LINE))
+
+    assert len(reported) == 2
+    assert text(tmp_path / "app.log") == LINE + "\n"
+    assert text(tmp_path / "app.1.log") == LINE + "\n"
+    logger.emit(record(LINE))
+    assert text(tmp_path / "app.log") == LINE + "\n"
+    assert names(tmp_path) == ["app.1.log", "app.2.log", "app.log"]
+
+
+def test_a_failed_reopen_does_not_break_the_non_blocking_writer(
+    tmp_path: Path, make: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make(format=SHORT, max_bytes=10, non_blocking=True)
+    reported: list[logging.LogRecord] = []
+    monkeypatch.setattr(logger, "handleError", reported.append)
+    logger.emit(record(LINE))
+    logger.flush()
+    real = logger._open
+
+    def failing() -> object:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(logger, "_open", failing)
+    logger.emit(record(LINE))
+    logger.flush()
+    monkeypatch.setattr(logger, "_open", real)
+    logger.emit(record(LINE))
+    logger.flush()
+
+    assert len(reported) == 1
+    assert text(tmp_path / "app.log") == LINE + "\n"
 
 
 def test_the_rotation_does_not_overwrite_existing_files(

@@ -170,7 +170,7 @@ Control characters (C0, DEL, C1, U+2028, U+2029) and lone surrogates in the mess
 - **THEN** it is written as `\udcff` text, the record is kept and the size counts the escaped bytes
 
 ### Requirement: Flat file rotation
-When the next line would push a non-empty active file past `max_bytes` (UTF-8 bytes), `FlatFileLogger` SHALL rename the file to `<stem>.<n><suffix>`, where n is one more than the highest number in the directory or already used, and start a new file with the configured name. A line larger than `max_bytes` MUST be written whole, alone in its file. If listing or renaming fails, the error SHALL go to `handleError` and writing MUST continue in the current file.
+When the next line would push a non-empty active file past `max_bytes`, `FlatFileLogger` SHALL rename it to `<stem>.<n><suffix>` (n: highest number in use plus one) and start a new file. An oversized line MUST be written whole, alone. If listing or renaming fails, or the file cannot be reopened, the error SHALL go to `handleError`; writing MUST continue and the file MUST be reopened on the next record.
 
 #### Scenario: Rotation
 - **WHEN** the next record does not fit in the active file
@@ -203,6 +203,14 @@ When the next line would push a non-empty active file past `max_bytes` (UTF-8 by
 #### Scenario: Listing failure during rotation
 - **WHEN** listing the directory fails while rotating
 - **THEN** `handleError` is invoked and the open file keeps receiving records
+
+#### Scenario: Failed reopen
+- **WHEN** the file cannot be reopened after a rotation
+- **THEN** `handleError` is invoked, and once the file can be opened the next record is written to it
+
+#### Scenario: Failed rename restarts the size count
+- **WHEN** the rename fails and more records follow
+- **THEN** the rotation is not retried until another `max_bytes` have been written
 
 ### Requirement: Flat file retention
 When `max_files` is not `None`, `FlatFileLogger` SHALL, after each rotation, delete the rotated files `<stem>.<n><suffix>` with the lowest numbers so that at most `max_files` remain; the active file and other files MUST NOT be deleted. When it is `None`, no file is deleted. A deletion failure SHALL go to `handleError` and writing MUST continue.
