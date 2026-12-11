@@ -1,0 +1,108 @@
+from decimal import Decimal
+
+import pytest
+
+from nexora.core import Convert
+from nexora.errors import TypeCastError
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (7, "7"),
+        (1.5, "1.5"),
+        (Decimal("1.10"), "1.10"),
+        ("abc", "abc"),
+        (True, "true"),
+        (False, "false"),
+    ],
+)
+def test_converts_to_string(value: object, expected: str) -> None:
+    assert Convert.to_string(value) == expected
+
+
+@pytest.mark.parametrize("value", [[1, 2], None, object()])
+def test_rejects_a_value_that_is_not_text_like(value: object) -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_string(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(12, 12), (3.0, 3), (" 12 ", 12), ("-5", -5)],
+)
+def test_converts_to_integer(value: object, expected: int) -> None:
+    result = Convert.to_integer(value)
+
+    assert result == expected
+    assert type(result) is int
+
+
+@pytest.mark.parametrize("value", [True, False, 3.5, "abc", "", "1.5", None, [1]])
+def test_rejects_a_value_that_is_not_an_integer(value: object) -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_integer(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [(2, 2.0), (2.5, 2.5), (" 2.5 ", 2.5), ("-1", -1.0)]
+)
+def test_converts_to_float(value: object, expected: float) -> None:
+    result = Convert.to_float(value)
+
+    assert result == expected
+    assert type(result) is float
+
+
+@pytest.mark.parametrize("value", [True, "abc", "", None, [1]])
+def test_rejects_a_value_that_is_not_a_number(value: object) -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_float(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (" 1.10 ", Decimal("1.10")),
+        (5, Decimal(5)),
+        (0.1, Decimal("0.1")),
+    ],
+)
+def test_converts_to_decimal(value: object, expected: Decimal) -> None:
+    result = Convert.to_decimal(value)
+
+    assert result == expected
+    assert str(result) == str(expected)
+
+
+@pytest.mark.parametrize("value", [True, "abc", "", None, [1]])
+def test_rejects_a_value_that_is_not_a_decimal(value: object) -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_decimal(value)
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (True, True),
+        (False, False),
+        (1, True),
+        (0, False),
+        (" Yes ", True),
+        ("on", True),
+        ("TRUE", True),
+        ("1", True),
+        ("OFF", False),
+        ("no", False),
+        ("0", False),
+        ("false", False),
+    ],
+)
+def test_converts_to_boolean(value: object, expected: bool) -> None:
+    assert Convert.to_boolean(value) is expected
+
+
+@pytest.mark.parametrize("value", ["maybe", "", 2, -1, 1.0, None, [1]])
+def test_rejects_a_value_that_is_not_a_boolean(value: object) -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_boolean(value)
