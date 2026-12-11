@@ -31,7 +31,21 @@ def test_no_segments_is_an_error() -> None:
         KeyNormalizer.normalize_segments([])
 
 
-@pytest.mark.parametrize("raw", ["a::b", "___", "", "a:-:b"])
+@pytest.mark.parametrize("raw", ["a::b", "___", ""])
 def test_a_segment_without_words_is_an_error(raw: str) -> None:
     with pytest.raises(ConfigurationError, match="no words"):
         KeyNormalizer.normalize(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    ["client-secret", "client.secret", "client secret", "Über", "naïve", "a:-:b"],
+)
+def test_a_segment_with_an_unsupported_character_is_an_error(raw: str) -> None:
+    with pytest.raises(ConfigurationError, match="only ASCII letters"):
+        KeyNormalizer.normalize(raw)
+
+
+def test_a_trailing_newline_is_an_unsupported_character() -> None:
+    with pytest.raises(ConfigurationError, match="only ASCII letters"):
+        KeyNormalizer.normalize("secret\n")

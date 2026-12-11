@@ -11,6 +11,7 @@ class KeyNormalizer:
     """
 
     SEPARATOR: ClassVar[str] = ":"
+    _ALLOWED: ClassVar[re.Pattern[str]] = re.compile(r"[A-Za-z0-9_]+")
     _WORD: ClassVar[re.Pattern[str]] = re.compile(
         r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+"
     )
@@ -26,7 +27,8 @@ class KeyNormalizer:
             The normalised key, for example ``session:idleTime``.
 
         Raises:
-            ConfigurationError: If a segment of the key has no letters or digits.
+            ConfigurationError: If a segment of the key has no letters or digits or
+                has a character other than ASCII letters, digits and ``_``.
         """
         return KeyNormalizer.normalize_segments(key.split(KeyNormalizer.SEPARATOR))
 
@@ -41,7 +43,9 @@ class KeyNormalizer:
             The normalised key.
 
         Raises:
-            ConfigurationError: If there are no segments or a segment has no words.
+            ConfigurationError: If there are no segments, a segment has no words or
+                a segment has a character other than ASCII letters, digits
+                and ``_``.
         """
         if not segments:
             raise ConfigurationError("A configuration key cannot be empty")
@@ -51,6 +55,11 @@ class KeyNormalizer:
 
     @staticmethod
     def _normalize_segment(segment: str) -> str:
+        if not KeyNormalizer._ALLOWED.fullmatch(segment) and segment:
+            raise ConfigurationError(
+                f"Invalid configuration key segment {segment!r}: only ASCII letters, "
+                "digits and '_' are allowed"
+            )
         words: list[str] = KeyNormalizer._WORD.findall(segment)
         if not words:
             raise ConfigurationError(

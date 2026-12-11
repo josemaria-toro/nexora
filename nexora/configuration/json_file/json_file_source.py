@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 
 
 class JsonFileSource(BaseSource):
-    """Load a UTF-8 JSON file whose root is an object.
+    """Load a UTF-8 JSON file (a leading BOM is ignored) whose root is an object.
 
     Nested objects are flattened joining their names with ``:``. Arrays are stored
     under their parent key as lists, with no index. Scalars keep their JSON type.
@@ -47,11 +47,12 @@ class JsonFileSource(BaseSource):
 
         Raises:
             ConfigurationError: If the file is required and missing, cannot be
-                read, is not valid JSON, its root is not an object, or it is
+                read, is not valid JSON, repeats a name within an object,
+                contains NaN or Infinity, its root is not an object, or it is
                 secret and holds a value that is not text.
         """
         try:
-            text = await asyncio.to_thread(self._path.read_text, encoding="utf-8")
+            text = await asyncio.to_thread(self._path.read_text, encoding="utf-8-sig")
         except FileNotFoundError:
             if self._is_optional:
                 logger.debug("The optional %s does not exist", self.name)
@@ -63,12 +64,28 @@ class JsonFileSource(BaseSource):
             raise self._error(
                 f"The configuration file {self.name} cannot be read"
             ) from None
+        reasons: list[str] = []
+
+        def reject_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+            result: dict[str, object] = {}
+            for name, value in pairs:
+                if name in result:
+                    reasons.append("repeats a name within an object")
+                    raise ValueError("duplicate name")
+                result[name] = value
+            return result
+
+        def reject_constant(_: str) -> object:
+            reasons.append("contains NaN or Infinity")
+            raise ValueError("non-finite number")
+
         try:
-            document = json.loads(text)
-        except json.JSONDecodeError:
-            raise self._error(
-                f"The configuration file {self.name} is not valid JSON"
-            ) from None
+            document = json.loads(
+                text, object_pairs_hook=reject_pairs, parse_constant=reject_constant
+            )
+        except (ValueError, RecursionError):
+            reason = reasons[0] if reasons else "is not valid JSON"
+            raise self._error(f"The configuration file {self.name} {reason}") from None
         if not isinstance(document, dict):
             raise self._error(
                 f"The root of the configuration file {self.name} is not an object"

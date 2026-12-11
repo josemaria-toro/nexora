@@ -69,3 +69,25 @@ async def test_loading_is_logged_without_values(
 
     assert "1 entries" in caplog.text
     assert "recognisable-value" not in caplog.text
+
+
+async def test_the_prefix_must_end_on_a_name_boundary() -> None:
+    source = EnvironmentVariablesSource(
+        "APP",
+        {
+            "APP_MODE": "1",
+            "APP__SESSION__TTL": "2",
+            "APPDATA": "3",
+            "APPLICATION_X": "4",
+            "_APP_X": "5",
+            "APP": "6",
+        },
+    )
+
+    assert sorted(e.key for e in await source.load()) == ["mode", "session:ttl"]
+
+
+async def test_an_unrelated_variable_does_not_abort_the_load() -> None:
+    source = EnvironmentVariablesSource("APP", {"APP__": "x", "APPLE__": "y"})
+
+    assert await source.load() == []
