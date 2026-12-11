@@ -1,9 +1,12 @@
+import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Self
 
 from nexora.configuration import BaseConfigurationProvider
 from nexora.errors import ConfigurationError, NotFoundError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -38,8 +41,10 @@ class SessionCleanupOptions:
         Raises:
             ConfigurationError: If the interval is not positive.
         """
+        logger.debug("Reading the session cleanup options")
         try:
             seconds = provider.get_value("oauth:cleanup:intervalSeconds", int)
         except NotFoundError:
+            logger.warning("Using the default: key=oauth:cleanup:intervalSeconds")
             return cls()
         return cls(interval=timedelta(seconds=seconds))

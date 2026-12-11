@@ -67,6 +67,7 @@ class ConfigurationBuilder:
         Returns:
             The builder.
         """
+        logger.debug("Adding the database source")
         self._database_sources.append(DatabaseSource(session))
         return self
 
@@ -83,6 +84,7 @@ class ConfigurationBuilder:
         Raises:
             ConfigurationError: If the prefix is empty.
         """
+        logger.debug("Adding the environment variables source")
         self._environment_sources.append(
             EnvironmentVariablesSource(prefix, self._environ)
         )
@@ -101,6 +103,9 @@ class ConfigurationBuilder:
         Returns:
             The builder.
         """
+        logger.debug(
+            "Adding a JSON file source: optional=%s secret=%s", is_optional, is_secret
+        )
         self._json_sources.append(JsonFileSource(file_name, is_optional, is_secret))
         return self
 

@@ -1,7 +1,10 @@
+import logging
 import re
 from typing import ClassVar
 
 from nexora.errors import ConfigurationError
+
+logger = logging.getLogger(__name__)
 
 
 class KeyNormalizer:
@@ -47,7 +50,9 @@ class KeyNormalizer:
                 a segment has a character other than ASCII letters, digits
                 and ``_``.
         """
+        logger.debug("Normalising a configuration key: segments=%d", len(segments))
         if not segments:
+            logger.warning("A configuration key cannot be empty")
             raise ConfigurationError("A configuration key cannot be empty")
         return KeyNormalizer.SEPARATOR.join(
             KeyNormalizer._normalize_segment(segment) for segment in segments
@@ -56,12 +61,14 @@ class KeyNormalizer:
     @staticmethod
     def _normalize_segment(segment: str) -> str:
         if not KeyNormalizer._ALLOWED.fullmatch(segment) and segment:
+            logger.warning("A configuration key segment has invalid characters")
             raise ConfigurationError(
                 f"Invalid configuration key segment {segment!r}: only ASCII letters, "
                 "digits and '_' are allowed"
             )
         words: list[str] = KeyNormalizer._WORD.findall(segment)
         if not words:
+            logger.warning("A configuration key segment has no words")
             raise ConfigurationError(
                 f"Invalid configuration key segment {segment!r}: it has no words"
             )

@@ -205,6 +205,12 @@ The system SHALL represent each loaded value as an immutable `Entry` (key, value
 - **WHEN** a value cannot be converted to the requested type
 - **THEN** `TypeCastError` is raised naming the key, source and type, not the value
 
+### Requirement: Builder and key normalizer traces
+`ConfigurationBuilder.add_database`, `add_environment_variables` and `add_json_file` SHALL log a DEBUG record per source added, and `KeyNormalizer.normalize_segments` SHALL log a DEBUG record on entry and a WARNING when it rejects a key. No record MAY contain key text, prefixes, file names or values.
+
+#### Scenario: Rejected key
+- **WHEN** `KeyNormalizer.normalize("Session:bad key")` fails with DEBUG logging enabled
+- **THEN** one DEBUG and one WARNING record are logged and neither contains `bad key`
 ### Requirement: Settings table comments
 The system SHALL declare a comment on the `settings` table and on each of its columns: `key` (form `section:key`), `value` (text; base64 of nonce and ciphertext when `is_secret` is true) and `is_secret` (the value is encrypted with the master key).
 

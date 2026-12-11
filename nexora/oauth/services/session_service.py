@@ -117,11 +117,20 @@ class SessionService:
             absolute expiration has passed; ``None`` when the cookie is unknown or
             the session is expired or invalidated.
         """
+        logger.debug("Authenticating a session cookie")
         session = await self._sessions.find_by_token_hash(self._hash(cookie_value))
-        if session is None or session.status != SessionStatus.ACTIVE:
+        if session is None:
+            logger.debug("Session cookie unknown")
+            return None
+        if session.status != SessionStatus.ACTIVE:
+            logger.debug(
+                "Session not active: id=%s status=%s", session.id, session.status
+            )
             return None
         if self._expired(session, self._clock()):
+            logger.debug("Session expired: id=%s", session.id)
             return None
+        logger.debug("Session authenticated: id=%s", session.id)
         return session
 
     async def close_user_sessions(self, application_id: UUID, subject: str) -> int:
@@ -180,11 +189,20 @@ class SessionService:
             The session, only when it is still ``PENDING`` and the login duration
             has not passed; ``None`` otherwise.
         """
+        logger.debug("Looking for the pending session of a state")
         session = await self._sessions.find_by_state_hash(self._hash(state))
-        if session is None or session.status != SessionStatus.PENDING:
+        if session is None:
+            logger.debug("Pending session not found")
+            return None
+        if session.status != SessionStatus.PENDING:
+            logger.debug(
+                "Session not pending: id=%s status=%s", session.id, session.status
+            )
             return None
         if self._expired(session, self._clock()):
+            logger.debug("Pending session expired: id=%s", session.id)
             return None
+        logger.debug("Pending session found: id=%s", session.id)
         return session
 
     async def invalidate(self, session: SessionModel) -> None:
@@ -199,14 +217,22 @@ class SessionService:
             The locked session, or ``None`` when another request holds the lock or
             the session is no longer active.
         """
-        return await self._sessions.lock_for_refresh(session.id)
+        logger.debug("Locking session for refresh: id=%s", session.id)
+        locked = await self._sessions.lock_for_refresh(session.id)
+        logger.debug(
+            "Session lock for refresh: id=%s locked=%s", session.id, locked is not None
+        )
+        return locked
 
     def needs_refresh(self, session: SessionModel) -> bool:
         """Tell whether the access token expires within the refresh window."""
         expires_at = session.access_token_expires_at
         if expires_at is None:
+            logger.debug("Session has no access token expiration: id=%s", session.id)
             return False
-        return self._aware(expires_at) - self._clock() <= self._options.refresh_window
+        needed = self._aware(expires_at) - self._clock() <= self._options.refresh_window
+        logger.debug("Refresh checked: id=%s needed=%s", session.id, needed)
+        return needed
 
     def nonce_matches(self, session: SessionModel, nonce: str) -> bool:
         """Tell whether a nonce is the one of a pending session."""
@@ -306,6 +332,7 @@ class SessionService:
             last is not None
             and now - self._aware(last) < self._options.activity_interval
         ):
+            logger.debug("Session activity not recorded yet: id=%s", session.id)
             return
         absolute = self._aware(session.absolute_expires_at)
         await self._sessions.touch(
@@ -313,6 +340,7 @@ class SessionService:
             idle_expires_at=min(now + self._options.idle_timeout, absolute),
             now=now,
         )
+        logger.debug("Session activity recorded: id=%s", session.id)
 
     def _expired(self, session: SessionModel, now: datetime) -> bool:
         return (

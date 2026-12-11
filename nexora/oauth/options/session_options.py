@@ -1,9 +1,12 @@
+import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Literal, Self
 
 from nexora.configuration import BaseConfigurationProvider
 from nexora.errors import ConfigurationError, NotFoundError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -89,6 +92,7 @@ class SessionOptions:
         Raises:
             ConfigurationError: If the resulting options are not valid.
         """
+        logger.debug("Reading the session options")
         defaults = cls()
 
         def seconds(name: str, default: timedelta) -> timedelta:
@@ -97,6 +101,7 @@ class SessionOptions:
                     seconds=provider.get_value(f"oauth:session:{name}Seconds", int)
                 )
             except NotFoundError:
+                logger.warning("Using the default: key=oauth:session:%sSeconds", name)
                 return default
 
         try:
@@ -104,17 +109,22 @@ class SessionOptions:
                 "oauth:session:maxPendingLoginsPerAddress", int
             )
         except NotFoundError:
+            logger.warning(
+                "Using the default: key=oauth:session:maxPendingLoginsPerAddress"
+            )
             max_pending = defaults.max_pending_logins_per_address
 
         def text(name: str, default: str) -> str:
             try:
                 return provider.get_value(f"oauth:session:{name}")
             except NotFoundError:
+                logger.warning("Using the default: key=oauth:session:%s", name)
                 return default
 
         try:
             secure = provider.get_value("oauth:session:cookieSecure", bool)
         except NotFoundError:
+            logger.warning("Using the default: key=oauth:session:cookieSecure")
             secure = defaults.cookie_secure
         same_site = text("cookieSameSite", defaults.cookie_same_site).lower()
         return cls(

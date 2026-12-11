@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Self
@@ -6,6 +7,8 @@ from uuid import UUID
 from starlette.requests import HTTPConnection
 
 from nexora.errors import AuthenticationError
+
+logger = logging.getLogger(__name__)
 
 STATE_KEY = "oauth_session"
 
@@ -52,5 +55,7 @@ class UserSession:
         """
         value = request.scope.get("state", {}).get(STATE_KEY)
         if not isinstance(value, cls):
+            logger.warning("The request has no session")
             raise AuthenticationError("The request has no session")
+        logger.debug("Session of the request: id=%s", value.session_id)
         return value

@@ -1,9 +1,12 @@
+import logging
 from uuid import UUID
 
 from sqlalchemy import func, select
 
 from nexora.oauth.models.application_domain_model import ApplicationDomainModel
 from nexora.persistence import BaseRepository
+
+logger = logging.getLogger(__name__)
 
 
 class ApplicationDomainsRepository(BaseRepository[ApplicationDomainModel]):
@@ -27,4 +30,10 @@ class ApplicationDomainsRepository(BaseRepository[ApplicationDomainModel]):
                 ApplicationDomainModel.origin == origin,
             )
         )
-        return bool(await self._session.scalar(statement))
+        registered = bool(await self._session.scalar(statement))
+        logger.debug(
+            "Origin checked: application_id=%s registered=%s",
+            application_id,
+            registered,
+        )
+        return registered

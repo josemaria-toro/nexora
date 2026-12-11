@@ -437,3 +437,47 @@ async def test_the_limit_frees_up_when_a_login_ends_or_expires(
     clock.advance(options.login_timeout + timedelta(seconds=1))
 
     await start(service, owner)
+
+
+async def test_the_branches_of_the_lookups_are_traced_without_credentials(
+    service: SessionService,
+    owner: ApplicationModel,
+    clock: FakeUtcClock,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    session, cookie = await activate(service, owner)
+    clock.advance(SessionOptions().activity_interval + timedelta(seconds=1))
+    caplog.set_level(logging.DEBUG, logger="nexora.oauth")
+
+    assert await service.authenticate("unknown-cookie-value") is None
+    assert await service.authenticate(cookie) is session
+    assert await service.find_pending("unknown-state-value") is None
+    service.needs_refresh(session)
+    await service.touch(session)
+    await service.touch(session)
+
+    messages = [record.getMessage() for record in caplog.records]
+    text = "\n".join(messages)
+    assert "Session cookie unknown" in text
+    assert f"Session authenticated: id={session.id}" in text
+    assert "Pending session not found" in text
+    assert "Refresh checked" in text
+    assert "Session activity recorded" in text
+    assert "Session activity not recorded yet" in text
+    for secret in (cookie, "unknown-cookie-value", "unknown-state-value", ACCESS):
+        assert secret not in text
+
+
+async def test_a_lock_that_is_not_taken_logs_a_warning(
+    service: SessionService,
+    owner: ApplicationModel,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    login = await start(service, owner)
+
+    with caplog.at_level(logging.DEBUG, logger="nexora.oauth"):
+        assert await service.lock_for_refresh(login.session) is None
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert f"id={login.session.id}" in warnings[0]

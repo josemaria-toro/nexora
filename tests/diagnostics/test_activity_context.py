@@ -224,3 +224,11 @@ def test_a_round_trip_keeps_the_context() -> None:
     context = ActivityContext(TRACE_ID, SPAN_ID, ActivityTraceFlags.NONE)
 
     assert ActivityContext.parse(context.to_traceparent()) == context
+
+
+def test_a_parsed_header_is_traced_at_debug(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG):
+        ActivityContext.parse(HEADER)
+
+    assert [r.levelno for r in caplog.records] == [logging.DEBUG]
+    assert TRACE_ID in caplog.text

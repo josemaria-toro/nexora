@@ -78,6 +78,7 @@ class Convert:
         Raises:
             TypeCastError: If the value is not a boolean.
         """
+        logger.debug("Converting to boolean")
         if isinstance(value, bool):
             return value
         if isinstance(value, int) and value in (0, 1):
@@ -106,6 +107,7 @@ class Convert:
         Raises:
             TypeCastError: If the value is not a decimal.
         """
+        logger.debug("Converting to decimal")
         if isinstance(value, bool):
             raise Convert._error("Value is not a decimal")
         try:
@@ -138,6 +140,7 @@ class Convert:
         Raises:
             TypeCastError: If there is no such member.
         """
+        logger.debug("Converting to enumeration member")
         try:
             text = str(value).strip()
         except (ValueError, RecursionError):
@@ -160,6 +163,7 @@ class Convert:
         Raises:
             TypeCastError: If the value is not a number.
         """
+        logger.debug("Converting to float")
         if isinstance(value, bool):
             raise Convert._error("Value is not a number")
         candidate: int | float | str
@@ -191,6 +195,7 @@ class Convert:
         Raises:
             TypeCastError: If the value is not an integer.
         """
+        logger.debug("Converting to integer")
         if isinstance(value, bool):
             raise Convert._error("Value is not an integer")
         if isinstance(value, int):
@@ -233,6 +238,7 @@ class Convert:
             TypeCastError: If the value is not a list, the JSON is not valid, an
                 item cannot be converted or a nested list is requested.
         """
+        logger.debug("Converting to list: item_type=%s", item_type)
         if item_type is list or get_origin(item_type) is list:
             raise Convert._error("Nested lists are not supported")
         return [Convert.to(item, item_type) for item in Convert._items(value)]
@@ -253,6 +259,7 @@ class Convert:
         Raises:
             TypeCastError: If the value is not text-like.
         """
+        logger.debug("Converting to string")
         if isinstance(value, bool):
             return "true" if value else "false"
         if isinstance(value, str | int | float | Decimal):

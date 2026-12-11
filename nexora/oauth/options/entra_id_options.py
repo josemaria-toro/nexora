@@ -1,3 +1,4 @@
+import logging
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Self
@@ -5,6 +6,8 @@ from urllib.parse import urlparse
 
 from nexora.configuration import BaseConfigurationProvider
 from nexora.errors import ConfigurationError, NotFoundError
+
+logger = logging.getLogger(__name__)
 
 
 def _is_secure(url: str, allow_local_http: bool) -> bool:
@@ -73,6 +76,7 @@ class EntraIdOptions:
             ConfigurationError: If the redirect URI is missing or an option is not
                 valid.
         """
+        logger.debug("Reading the Entra ID options")
         defaults = cls(redirect_uri="https://localhost")
 
         def seconds(name: str, default: timedelta) -> timedelta:
@@ -81,15 +85,18 @@ class EntraIdOptions:
                     seconds=provider.get_value(f"oauth:entra:{name}Seconds", int)
                 )
             except NotFoundError:
+                logger.warning("Using the default: key=oauth:entra:%sSeconds", name)
                 return default
 
         try:
             redirect_uri = provider.get_value("oauth:entra:redirectUri")
         except NotFoundError:
+            logger.warning("The redirect URI is not configured")
             raise ConfigurationError("The redirect URI is not configured") from None
         try:
             authority = provider.get_value("oauth:entra:authority")
         except NotFoundError:
+            logger.warning("Using the default: key=oauth:entra:authority")
             authority = defaults.authority
         return cls(
             redirect_uri=redirect_uri,
