@@ -300,6 +300,7 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Componente `nexora.configuration`: proveedor de configuración construido a partir de variables de entorno, ficheros JSON y base de datos, con secretos cifrados y lecturas tipadas.
 - Sesiones de `nexora.oauth`: sesiones en el servidor con cookie opaca (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), aplicaciones y sus repositorios.
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
+- `nexora.persistence`: concurrencia optimista opcional con `VersionedModel` (una columna `version`; `BaseRepository.update` lanza `ConflictError` cuando la `version` recibida está obsoleta o la fila cambió entretanto), y los campos opcionales de `DatabaseOptions` `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle` y `connect_timeout`, validados y pasados al motor.
 
 ### Changed
 - `nexora.cache`: `InMemoryCache` mantiene una cota inferior de la caducidad más próxima y omite el recorrido de elementos caducados mientras ninguno pueda haber caducado, de modo que añadir a una caché llena de elementos vivos ya no recorre todos los elementos en cada llamada.

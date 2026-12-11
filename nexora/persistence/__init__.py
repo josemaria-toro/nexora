@@ -6,6 +6,7 @@ from nexora.persistence.database import Database
 from nexora.persistence.database_options import DatabaseOptions
 from nexora.persistence.page import Page
 from nexora.persistence.unit_of_work import UnitOfWork
+from nexora.persistence.versioned_model import VersionedModel
 
 __all__ = [
     "BaseModel",
@@ -14,4 +15,5 @@ __all__ = [
     "DatabaseOptions",
     "Page",
     "UnitOfWork",
+    "VersionedModel",
 ]
