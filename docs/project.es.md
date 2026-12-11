@@ -301,5 +301,6 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 
 ### Fixed
 - Inicio de sesión de `nexora.oauth`: el login pendiente queda ligado al navegador que lo inició mediante una cookie `HttpOnly` de corta duración limitada a la ruta del callback; el callback rechaza con `INVALID_STATE` una petición que no lleva el valor correspondiente.
+- `nexora.logging`: los caracteres de control, U+2028, U+2029 y los surrogates sueltos se escapan en el mensaje y el nombre del logger, y el traceback y la pila de un registro se escapan y se indentan, de modo que un registro siempre sigue siendo una única entrada lógica.
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
