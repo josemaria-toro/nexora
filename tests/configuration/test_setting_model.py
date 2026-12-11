@@ -64,3 +64,16 @@ async def test_a_setting_is_maintained_through_the_repository(
     found = await settings.select(created.id)
 
     assert (found.key, found.value, found.is_secret) == ("session:idleTime", "30", True)
+
+
+def test_the_table_and_every_column_have_a_comment() -> None:
+    assert SETTINGS_TABLE.comment
+    for column in SETTINGS_TABLE.c:
+        assert column.comment, column.name
+
+
+def test_the_comments_of_the_secret_columns_follow_the_guide() -> None:
+    assert SETTINGS_TABLE.c.is_secret.comment == (
+        "True when the value is encrypted with the master key."
+    )
+    assert "base64(nonce + ciphertext)" in str(SETTINGS_TABLE.c.value.comment)

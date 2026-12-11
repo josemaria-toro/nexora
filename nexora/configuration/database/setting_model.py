@@ -15,8 +15,20 @@ class SettingModel(BaseModel):
     """
 
     __tablename__ = "settings"
-    __table_args__ = {"schema": "public"}  # noqa: RUF012
+    __table_args__ = {  # noqa: RUF012
+        "schema": "public",
+        "comment": "Application settings read by the configuration provider.",
+    }
 
-    key: Mapped[str] = mapped_column(unique=True)
-    value: Mapped[str]
-    is_secret: Mapped[bool] = mapped_column(default=False, server_default=false())
+    key: Mapped[str] = mapped_column(
+        unique=True,
+        comment="Setting key in the form section:key (for example, session:idleTime).",
+    )
+    value: Mapped[str] = mapped_column(
+        comment="Value as text; base64(nonce + ciphertext) when is_secret is true."
+    )
+    is_secret: Mapped[bool] = mapped_column(
+        default=False,
+        server_default=false(),
+        comment="True when the value is encrypted with the master key.",
+    )

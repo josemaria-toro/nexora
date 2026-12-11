@@ -20,11 +20,15 @@ class ApplicationDomainModel(BaseModel):
             "origin",
             name="uq_application_domains_application_id_origin",
         ),
-        {"schema": "public"},
+        {
+            "schema": "public",
+            "comment": "Frontend origins an application may return to after the login.",
+        },
     )
 
     application_id: Mapped[UUID] = mapped_column(
-        ForeignKey("public.applications.id", ondelete="CASCADE")
+        ForeignKey("public.applications.id", ondelete="CASCADE"),
+        comment="Application the origin belongs to; deleted with it",
     )
     origin: Mapped[str] = mapped_column(
         comment="Scheme, host and port, for example https://app.example.com"
