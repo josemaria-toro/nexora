@@ -149,7 +149,7 @@ Provide login through Microsoft Entra ID with the authorization code flow and PK
 - **THEN** the session records `2.2.2.2` with `behind_proxy` true and the connection address otherwise, or `unknown` when the connection has none; an empty header falls back to the connection address
 
 ### Requirement: Login endpoint
-`GET {prefix}/login?clientId=&redirectUrl=` SHALL create a pending session, set the browser binding cookie and redirect (`302`) to the provider. The cookie SHALL be `HttpOnly`, `SameSite=Lax`, scoped to `{prefix}/callback` and valid for `login_timeout`. It SHALL answer `400` `INVALID_CLIENT` for a bad client, `400` `INVALID_REDIRECT_URL` for a URL not allowed, and `500` `INTERNAL_ERROR` on an unexpected failure.
+`GET {prefix}/login?clientId=&redirectUrl=` SHALL create a pending session, set the browser binding cookie (`HttpOnly`, `SameSite=Lax`, scoped to `{prefix}/callback`, valid for `login_timeout`) and redirect (`302`) to the provider. It SHALL answer `400` for a bad client or a URL not allowed, `429` `TOO_MANY_LOGINS` with `Retry-After` when the address exceeds its pending logins, and `500` `INTERNAL_ERROR` on an unexpected failure.
 
 #### Scenario: Successful login start
 - **WHEN** a registered client and an allowed redirect URL are sent
@@ -178,6 +178,10 @@ Provide login through Microsoft Entra ID with the authorization code flow and PK
 #### Scenario: Unexpected failure
 - **WHEN** the database fails or `authorization_url` raises during login
 - **THEN** the answer is `500` `INTERNAL_ERROR` without the cause, and no session is kept
+
+#### Scenario: Too many pending logins
+- **WHEN** the client address already has `max_pending_logins_per_address` unexpired pending logins
+- **THEN** the answer is `429` `TOO_MANY_LOGINS` with `Retry-After` equal to `login_timeout` in seconds, `no-store`, no binding cookie, no session is created and a WARNING without secrets is logged
 
 ### Requirement: Callback success
 `GET {prefix}/callback` SHALL, for the `state` of a pending session, its binding cookie and a `code`, exchange the code, check the nonce, activate the session and redirect (`302`) to the stored return URL with `success=true`, setting the session cookie. A missing, unknown, expired or used `state`, or a missing or different binding, SHALL answer `400` `INVALID_STATE` before the code is exchanged, and every answer SHALL delete the binding cookie.
