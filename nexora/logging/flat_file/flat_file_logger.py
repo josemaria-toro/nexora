@@ -18,7 +18,10 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
     the highest number in the directory plus one) and a new file with the
     configured name is started. A record larger than the maximum is written whole,
     alone, in a fresh file. If the rotation fails, the error goes to
-    ``handleError`` and writing continues in the current file.
+    ``handleError`` and writing continues in the current file. When ``max_files``
+    is set, after each rotation the rotated files with the lowest numbers beyond
+    that count are deleted (never the active file or files with other names); a
+    failure deleting goes to ``handleError``.
 
     The directory is created with mode ``0o700`` and the file with mode ``0o600``
     (both subject to the umask), and a file that is a symbolic link is never
@@ -70,6 +73,7 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
     @override
     def close(self) -> None:
         """Close the file and release the handler."""
+        self._stop_worker()
         self.acquire()
         try:
             self._stream.close()
@@ -77,13 +81,26 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
             self.release()
         super().close()
 
-    def _highest_number(self) -> int:
-        numbers = [
-            int(match.group(1))
+    def _numbered(self) -> dict[int, Path]:
+        return {
+            int(match.group(1)): entry
             for entry in self._path.parent.iterdir()
             if (match := self._pattern.fullmatch(entry.name))
-        ]
-        return max(numbers, default=0)
+        }
+
+    def _highest_number(self) -> int:
+        return max(self._numbered(), default=0)
+
+    def _prune(self, record: logging.LogRecord) -> None:
+        keep = self._options.max_files
+        if keep is None:
+            return
+        try:
+            numbered = self._numbered()
+            for number in sorted(numbered)[: max(len(numbered) - keep, 0)]:
+                numbered[number].unlink()
+        except OSError:
+            self.handleError(record)
 
     def _open(self) -> IO[str]:
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
@@ -115,6 +132,7 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
         except OSError:
             self.handleError(record)
         self._stream = self._open()
+        self._prune(record)
 
     @override
     def _write(self, record: logging.LogRecord, line: str) -> None:

@@ -18,16 +18,21 @@ class FlatFileLoggerOptions(BaseLoggerOptions):
         file_name: The name of the active file, without a path.
         max_bytes: The maximum size of the active file, in bytes, before it is
             rotated.
+        max_files: The maximum number of rotated files kept, not counting the
+            active one; after each rotation the ones with the lowest numbers
+            beyond it are deleted. ``None`` keeps all of them.
 
     Raises:
         ConfigurationError: If the directory or the file name is empty, the file
             name is ``.``, ``..`` or contains a path separator or a null
-            character, or the maximum size is not an integer of at least 1.
+            character, the maximum size is not an integer of at least 1, or the
+            maximum number of files is neither ``None`` nor an integer of at least 1.
     """
 
     directory: str | Path = "logs"
     file_name: str = "app.log"
     max_bytes: int = 10 * 1024 * 1024
+    max_files: int | None = None
 
     def __post_init__(self) -> None:
         super().__post_init__()
@@ -41,6 +46,11 @@ class FlatFileLoggerOptions(BaseLoggerOptions):
             raise ConfigurationError("The file name is not valid")
         if isinstance(self.max_bytes, bool) or self.max_bytes < 1:
             raise ConfigurationError("The maximum size must be at least 1 byte")
+
+        if self.max_files is not None and (
+            isinstance(self.max_files, bool) or self.max_files < 1
+        ):
+            raise ConfigurationError("The maximum number of files must be at least 1")
 
     @property
     def path(self) -> Path:
