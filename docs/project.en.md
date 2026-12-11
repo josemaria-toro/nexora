@@ -288,5 +288,10 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 
 ### Added
 - Initial project structure: guides, OpenSpec configuration, issue forms and packaging.
+- `nexora.errors` component: the `BaseError` root and the common, argument, cryptography, identity provider and trace context errors.
+- `nexora.core` component: value conversion (`Convert`) and time-ordered UUID version 7 generation (`IdentifierGenerator`).
+- `nexora.diagnostics` component: W3C Trace Context activities (`Activity`, `ActivityContext`, `ActivityTraceFlags`) with a current activity per execution context.
+- `nexora.cryptography` component: the `BaseCipher` contract and the AES-256-GCM cipher (`Aes256GcmCipher`).
+- `nexora.cache` component: the `BaseCache` contract and an in-memory cache (`InMemoryCache`) with expiry and background cleanup.
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop

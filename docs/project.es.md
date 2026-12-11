@@ -288,5 +288,10 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 
 ### Added
 - Estructura inicial del proyecto: guías, configuración de OpenSpec, formularios de issues y empaquetado.
+- Componente `nexora.errors`: la raíz `BaseError` y los errores comunes, de argumentos, de criptografía, del proveedor de identidad y del contexto de traza.
+- Componente `nexora.core`: conversión de valores (`Convert`) y generación de UUID versión 7 ordenados en el tiempo (`IdentifierGenerator`).
+- Componente `nexora.diagnostics`: actividades W3C Trace Context (`Activity`, `ActivityContext`, `ActivityTraceFlags`) con una actividad actual por contexto de ejecución.
+- Componente `nexora.cryptography`: el contrato `BaseCipher` y el cifrador AES-256-GCM (`Aes256GcmCipher`).
+- Componente `nexora.cache`: el contrato `BaseCache` y una caché en memoria (`InMemoryCache`) con caducidad y limpieza en segundo plano.
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
