@@ -220,6 +220,94 @@ def test_close_releases_the_file(tmp_path: Path, make: Factory) -> None:
     assert logger._stream.closed
 
 
+def test_a_surrogate_in_the_format_is_written_as_an_escape(
+    tmp_path: Path, make: Factory
+) -> None:
+    logger = make(format="\udcff {message}")
+
+    logger.emit(record("bad \udc80 name"))
+
+    assert text(tmp_path / "app.log") == "\\udcff bad \\udc80 name\n"
+
+
+def test_the_size_counts_the_escaped_surrogates(tmp_path: Path, make: Factory) -> None:
+    logger = make(format="\udcff{message}", max_bytes=100)
+
+    logger.emit(record("a"))
+
+    assert logger._size == (tmp_path / "app.log").stat().st_size
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_the_directory_and_the_file_are_private(tmp_path: Path) -> None:
+    directory = tmp_path / "logs"
+    logger = FlatFileLogger(FlatFileLoggerOptions(directory=directory))
+    try:
+        assert (directory.stat().st_mode & 0o777) & 0o077 == 0
+        assert (directory / "app.log").stat().st_mode & 0o777 == 0o600
+    finally:
+        logger.close()
+
+
+@pytest.mark.skipif(not hasattr(os, "O_NOFOLLOW"), reason="needs O_NOFOLLOW")
+def test_a_symbolic_link_as_the_file_is_not_followed(tmp_path: Path) -> None:
+    target = tmp_path / "target.txt"
+    target.write_text("secret")
+    directory = tmp_path / "logs"
+    directory.mkdir()
+    (directory / "app.log").symlink_to(target)
+
+    with pytest.raises(ConfigurationError):
+        FlatFileLogger(FlatFileLoggerOptions(directory=directory))
+
+    assert target.read_text() == "secret"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX permissions")
+def test_a_failing_listing_at_start_is_a_configuration_error_and_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[object] = []
+    real = FlatFileLogger._open
+
+    def spy(self: FlatFileLogger) -> object:
+        stream = real(self)
+        opened.append(stream)
+        return stream
+
+    def fail(self: FlatFileLogger) -> int:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(FlatFileLogger, "_open", spy)
+    monkeypatch.setattr(FlatFileLogger, "_highest_number", fail)
+
+    with pytest.raises(ConfigurationError):
+        FlatFileLogger(FlatFileLoggerOptions(directory=tmp_path))
+
+    assert len(opened) == 1
+    assert opened[0].closed  # type: ignore[attr-defined]
+
+
+def test_a_failing_listing_during_rotation_keeps_the_stream_open(
+    tmp_path: Path, make: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make(format=SHORT, max_bytes=10)
+    logger.emit(record(LINE))
+    reported: list[logging.LogRecord] = []
+    monkeypatch.setattr(logger, "handleError", reported.append)
+
+    def fail() -> int:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(logger, "_highest_number", fail)
+
+    logger.emit(record(LINE))
+
+    assert len(reported) == 1
+    assert not logger._stream.closed
+    assert text(tmp_path / "app.log") == (LINE + "\n") * 2
+
+
 # --- rotation -------------------------------------------------------------
 
 LINE = "x" * 9  # 9 characters + line break = 10 bytes
