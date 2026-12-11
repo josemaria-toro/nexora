@@ -116,16 +116,16 @@ class ConfigurationProvider(BaseConfigurationProvider):
             logger.warning(message)
             raise TypeCastError(message) from None
 
+    @staticmethod
+    def _failure(message: str) -> ConfigurationError:
+        logger.warning(message)
+        return ConfigurationError(message)
+
     def _find(self, key: str) -> Entry:
         entry = self._entries.get(key)
         if entry is None:
             raise self._not_found(f"The configuration key {key!r} was not found")
         return entry
-
-    @staticmethod
-    def _failure(message: str) -> ConfigurationError:
-        logger.warning(message)
-        return ConfigurationError(message)
 
     @staticmethod
     def _not_found(message: str) -> NotFoundError:

@@ -74,6 +74,12 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
         if target.getEffectiveLevel() > self.level:
             target.setLevel(self.level)
 
+    @override
+    def close(self) -> None:
+        """Write the queued records, stop the thread and release the handler."""
+        self._stop_worker()
+        super().close()
+
     def detach(self, logger: logging.Logger | None = None) -> None:
         """Remove the handler from a logger; it does nothing if it is not there.
 
@@ -109,29 +115,6 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
             self._queue.join()
 
     @override
-    def close(self) -> None:
-        """Write the queued records, stop the thread and release the handler."""
-        self._stop_worker()
-        super().close()
-
-    def _stop_worker(self) -> None:
-        worker, self._worker = self._worker, None
-        if worker is not None and self._queue is not None:
-            self._queue.put(None)
-            worker.join()
-
-    def _drain(self, work: queue.Queue[tuple[logging.LogRecord, str] | None]) -> None:
-        while (item := work.get()) is not None:
-            record, line = item
-            try:
-                self._write(record, line)
-            except Exception:  # never reaches the caller
-                self.handleError(record)
-            finally:
-                work.task_done()
-        work.task_done()
-
-    @override
     def format(self, record: logging.LogRecord) -> str:
         """Build the line of a record from the format of the options.
 
@@ -164,6 +147,26 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
         return text
 
     @staticmethod
+    def _continuation(value: str) -> str:
+        lines = (BaseLogger._escape(line) for line in value.rstrip("\n").split("\n"))
+        return "".join("\n" + BaseLogger._CONTINUATION + line for line in lines)
+
+    def _drain(self, work: queue.Queue[tuple[logging.LogRecord, str] | None]) -> None:
+        while (item := work.get()) is not None:
+            record, line = item
+            try:
+                self._write(record, line)
+            except Exception:  # never reaches the caller
+                self.handleError(record)
+            finally:
+                work.task_done()
+        work.task_done()
+
+    @staticmethod
+    def _escape(value: str) -> str:
+        return BaseLogger._UNSAFE.sub(BaseLogger._replacement, value)
+
+    @staticmethod
     def _replacement(match: re.Match[str]) -> str:
         character = match.group()
         short = BaseLogger._SHORT_ESCAPES.get(character)
@@ -172,14 +175,11 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
         code = ord(character)
         return f"\\x{code:02x}" if code <= 0xFF else f"\\u{code:04x}"
 
-    @staticmethod
-    def _escape(value: str) -> str:
-        return BaseLogger._UNSAFE.sub(BaseLogger._replacement, value)
-
-    @staticmethod
-    def _continuation(value: str) -> str:
-        lines = (BaseLogger._escape(line) for line in value.rstrip("\n").split("\n"))
-        return "".join("\n" + BaseLogger._CONTINUATION + line for line in lines)
+    def _stop_worker(self) -> None:
+        worker, self._worker = self._worker, None
+        if worker is not None and self._queue is not None:
+            self._queue.put(None)
+            worker.join()
 
     @abstractmethod
     def _write(self, record: logging.LogRecord, line: str) -> None:
