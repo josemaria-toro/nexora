@@ -295,5 +295,6 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.cache` component: the `BaseCache` contract and an in-memory cache (`InMemoryCache`) with expiry and background cleanup.
 - `nexora.persistence` component: database access over SQLAlchemy (`Database`, `UnitOfWork`), `BaseModel`, `BaseRepository` and pagination (`Page`).
 - `nexora.logging` component: console and flat-file loggers (`ConsoleLogger`, `FlatFileLogger`) with size-based rotation and trace context.
+- `nexora.configuration` component: configuration provider built from environment variables, JSON files and the database, with encrypted secrets and typed reads.
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
