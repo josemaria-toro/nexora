@@ -47,7 +47,8 @@ class JsonFileSource(BaseSource):
 
         Raises:
             ConfigurationError: If the file is required and missing, cannot be
-                read, is not valid JSON or its root is not an object.
+                read, is not valid JSON, its root is not an object, or it is
+                secret and holds a value that is not text.
         """
         try:
             text = await asyncio.to_thread(self._path.read_text, encoding="utf-8")
@@ -90,4 +91,8 @@ class JsonFileSource(BaseSource):
                 self._flatten(value, f"{raw_key}:", entries)
             else:
                 key = KeyNormalizer.normalize(raw_key)
+                if self._is_secret and not isinstance(value, str):
+                    raise self._error(
+                        f"The secret {key!r} in the {self.name} is not text"
+                    )
                 entries.append(Entry(key, value, self._is_secret, self.name))

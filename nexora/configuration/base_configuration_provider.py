@@ -28,8 +28,9 @@ class BaseConfigurationProvider(ABC):
             The decrypted value converted to the requested type.
 
         Raises:
-            NotFoundError: If the key does not exist, is not marked as encrypted,
-                there is no cipher, or the value cannot be decrypted.
+            NotFoundError: If the key does not exist.
+            ConfigurationError: If the key is not marked as encrypted, there is
+                no cipher, or the value cannot be decrypted.
             TypeCastError: If the decrypted value cannot be converted.
         """
 
