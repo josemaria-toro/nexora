@@ -1,4 +1,5 @@
 import logging
+import re
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from typing import ClassVar, override
@@ -12,8 +13,10 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
 
     Each record is one line built from the format of the options; the trace, parent
     span and span identifiers are those of the current ``Activity`` when the record
-    is written, or ``-``. Line breaks of the message and of the logger name are
-    escaped, and the traceback of an exception follows the line. A failure when
+    is written, or ``-``. Control characters (C0, DEL, C1, U+2028, U+2029) and lone
+    surrogates in the message and the logger name are escaped as literal text. The
+    traceback and the stack of the record follow the line with every physical line
+    indented and escaped, so they can never look like a new record. A failure when
     writing never reaches the caller (``handleError``). Subclasses only decide where
     the line goes, in ``_write``.
 
@@ -25,6 +28,11 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
     """
 
     _NO_VALUE: ClassVar[str] = "-"
+    _CONTINUATION: ClassVar[str] = "    "
+    _UNSAFE: ClassVar[re.Pattern[str]] = re.compile(
+        r"[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]"
+    )
+    _SHORT_ESCAPES: ClassVar[dict[str, str]] = {"\r": "\\r", "\n": "\\n", "\t": "\\t"}
 
     def __init__(self, options: O) -> None:
         super().__init__(level=options.severity_level)
@@ -77,7 +85,8 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
             record: The record.
 
         Returns:
-            The line, followed by the traceback of the exception if there is one.
+            The line, followed by the indented traceback of the exception and the
+            stack of the record if there are any.
         """
         activity = Activity.current()
         parent_span_id = None if activity is None else activity.parent_span_id
@@ -95,14 +104,28 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
         text = self._options.format.format(**fields)
         formatter = logging.Formatter()
         if record.exc_info and record.exc_info[0] is not None:
-            text += "\n" + formatter.formatException(record.exc_info)
+            text += self._continuation(formatter.formatException(record.exc_info))
         if record.stack_info:
-            text += "\n" + formatter.formatStack(record.stack_info)
+            text += self._continuation(formatter.formatStack(record.stack_info))
         return text
 
     @staticmethod
+    def _replacement(match: re.Match[str]) -> str:
+        character = match.group()
+        short = BaseLogger._SHORT_ESCAPES.get(character)
+        if short is not None:
+            return short
+        code = ord(character)
+        return f"\\x{code:02x}" if code <= 0xFF else f"\\u{code:04x}"
+
+    @staticmethod
     def _escape(value: str) -> str:
-        return value.replace("\r", "\\r").replace("\n", "\\n")
+        return BaseLogger._UNSAFE.sub(BaseLogger._replacement, value)
+
+    @staticmethod
+    def _continuation(value: str) -> str:
+        lines = (BaseLogger._escape(line) for line in value.rstrip("\n").split("\n"))
+        return "".join("\n" + BaseLogger._CONTINUATION + line for line in lines)
 
     @abstractmethod
     def _write(self, record: logging.LogRecord, line: str) -> None:

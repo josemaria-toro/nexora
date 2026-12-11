@@ -299,4 +299,7 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.oauth` sessions: server-side sessions with an opaque cookie (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), applications and their repositories.
 - `nexora.oauth` Entra ID login: identity provider client (`EntraIdClient`) and the login, callback and logout router (`OAuthEntraIDRouter`).
 
+### Fixed
+- `nexora.logging`: control characters, U+2028, U+2029 and lone surrogates are escaped in the message and the logger name, and the traceback and stack of a record are escaped and indented, so a record always stays one logical entry.
+
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop

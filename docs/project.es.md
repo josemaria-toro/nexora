@@ -299,4 +299,7 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Sesiones de `nexora.oauth`: sesiones en el servidor con cookie opaca (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), aplicaciones y sus repositorios.
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
 
+### Fixed
+- `nexora.logging`: los caracteres de control, U+2028, U+2029 y los surrogates sueltos se escapan en el mensaje y el nombre del logger, y el traceback y la pila de un registro se escapan y se indentan, de modo que un registro siempre sigue siendo una única entrada lógica.
+
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
