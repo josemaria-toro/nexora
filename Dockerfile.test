@@ -1,7 +1,15 @@
-FROM python:3.12-slim
+# Reproducible, unprivileged test image. Dependencies are installed with the exact
+# versions of constraints.txt (see docs/project.en.md, "Build steps", to refresh it).
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+ARG PIP_VERSION=26.3.1
 WORKDIR /app
 ENV PATH="/opt/venv/bin:$PATH"
-COPY pyproject.toml README.md LICENSE ./
+RUN useradd --create-home --shell /usr/sbin/nologin nexora
+COPY pyproject.toml README.md LICENSE constraints.txt ./
 COPY nexora nexora
-RUN python -m venv /opt/venv && python -m pip install --upgrade pip && python -m pip install -e ".[dev]"
-COPY tests tests
+RUN python -m venv /opt/venv \
+    && python -m pip install "pip==${PIP_VERSION}" \
+    && python -m pip install -c constraints.txt -e ".[dev]" \
+    && chown -R nexora:nexora /app
+COPY --chown=nexora:nexora tests tests
+USER nexora

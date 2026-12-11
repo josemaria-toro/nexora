@@ -274,6 +274,16 @@ docker compose -f docker-compose.test.yml run --rm tests pytest -m integration -
 docker compose -f docker-compose.test.yml down -v
 ```
 
+The test image is reproducible and unprivileged: `Dockerfile.test` pins the Python base image (and the PostgreSQL image in `docker-compose.test.yml`) by digest, pins pip, installs the dependencies with the exact versions of `constraints.txt` (`-c constraints.txt`) and runs as the non-root user `nexora`. Refresh the versions monthly, and whenever the ranges in `pyproject.toml` change, as follows, then review the diff and run `pip-audit`:
+
+```bash
+docker run --rm -v "$PWD":/src:ro python:3.12-slim sh -c 'cp -r /src /w && cd /w && python -m venv /v && /v/bin/python -m pip install -q "pip==26.3.1" && /v/bin/python -m pip install -q -e ".[dev]" && /v/bin/python -m pip freeze --exclude-editable' > constraints.txt
+docker compose -f docker-compose.test.yml build --no-cache tests
+docker compose -f docker-compose.test.yml run --rm tests pip-audit
+```
+
+To update a base image, replace its digest (`docker buildx imagetools inspect <image>:<tag>`).
+
 ### Generated artifacts
 A Python wheel named `nexora-<version>`. Production versions match the `v<major>.<minor>.<revision>` tag of `main`.
 
@@ -322,6 +332,7 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - Packaging: the `py.typed` marker is shipped so consumers get the type information, the package metadata (authors, keywords, classifiers, URLs) is complete, the setuptools requirement is bounded and `nexora.__version__` exposes the installed version.
 
 ### Changed
+- Docker test image: the dependencies are installed with the exact versions of the new `constraints.txt`, the Python and PostgreSQL base images are pinned by digest, pip is pinned and the tests run as the unprivileged user `nexora`.
 - `nexora.cache`: `InMemoryCache` keeps a lower bound of the earliest expiry and skips the scan for expired elements while none can have expired, so adding to a full cache of live elements no longer scans every element on each call.
 - `nexora.oauth` Entra ID login: the signing keys are cached with a single `BaseCache.set`, so a failed cache write no longer drops the previously cached keys.
 - `nexora.cryptography`: `BaseCipher.encrypt` and `decrypt` take an optional `context`; third-party implementations must accept it. Tokens already produced (format without version, also used by `oauth-http-proxy`) still decrypt, ignoring the context.
