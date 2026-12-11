@@ -22,7 +22,7 @@ Every framework error SHALL derive from `BaseError`, so that catching `BaseError
 - **THEN** it is caught, and the caught value is an instance of the concrete class with its own code and message
 
 ### Requirement: Copy and pickle fidelity
-The system SHALL allow errors to be copied (`copy.copy`) and pickled/unpickled preserving type, code and message, including subclasses whose constructor takes only a message.
+The system SHALL allow errors to be copied (`copy.copy`, `copy.deepcopy`) and pickled/unpickled preserving type, code and message, including subclasses whose constructor takes only a message.
 
 #### Scenario: Round trip of a message-only subclass
 - **WHEN** an error whose constructor takes only `message` is copied or pickled and restored
@@ -55,7 +55,11 @@ The system SHALL provide `CryptographyError`, built from a message, with code `c
 
 #### Scenario: Cryptography error
 - **WHEN** `CryptographyError("failure")` is created
-- **THEN** `code` is `"cryptography"`, `message` is `"failure"` and it is a `BaseError`
+- **THEN** `code` is `"cryptography"`, `message` and `str()` are `"failure"` and it is a `BaseError`
+
+#### Scenario: Caught and copied as BaseError
+- **WHEN** a `CryptographyError` is raised and caught as `BaseError`, or is copied, deep-copied or pickled
+- **THEN** the type is exactly `CryptographyError` and code and message are preserved
 
 ### Requirement: Identity errors
 The system SHALL provide `AuthenticationError` (code `authentication`) for rejected credentials and `IdentityProviderError` (code `identity_provider`) for an unreachable or failing identity provider, each built from a message.
@@ -64,12 +68,20 @@ The system SHALL provide `AuthenticationError` (code `authentication`) for rejec
 - **WHEN** each error is created with a message
 - **THEN** its code is the fixed one, its message is the given one and it is a `BaseError`
 
+#### Scenario: Caught as BaseError
+- **WHEN** either error is raised inside `pytest.raises(BaseError)`
+- **THEN** the caught value has exactly the concrete type
+
 ### Requirement: Trace context error
 The system SHALL provide `TraceContextError`, built from a message, with code `trace_context`, for invalid trace contexts or headers.
 
 #### Scenario: Trace context error
 - **WHEN** `TraceContextError("invalid header")` is created
-- **THEN** `code` is `"trace_context"` and `message` is `"invalid header"`
+- **THEN** `code` is `"trace_context"`, `message` and `str()` are `"invalid header"`
+
+#### Scenario: Caught and copied as BaseError
+- **WHEN** a `TraceContextError` is raised and caught as `BaseError`, or is copied, deep-copied or pickled
+- **THEN** the type is exactly `TraceContextError` and code and message are preserved
 
 ### Requirement: Public exports
 The `nexora.errors` package SHALL export `BaseError` and the nine specific errors through `__all__`.
