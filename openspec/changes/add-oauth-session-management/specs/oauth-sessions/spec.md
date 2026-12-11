@@ -1,183 +1,246 @@
 ## ADDED Requirements
 ### Requirement: Session and application persistence
-The system SHALL persist applications (`ApplicationModel`), their allowed origins (`ApplicationDomainModel`) and sessions (`SessionModel`, status `PENDING`, `ACTIVE` or `INVALIDATED`). The database MUST reject a pending session without login data and an active one without user data.
+The system SHALL persist applications (`ApplicationModel`), their allowed origins (`ApplicationDomainModel`) and sessions (`SessionModel`, status `PENDING`, `ACTIVE` or `INVALIDATED`). The database MUST reject an unknown status, a pending session without login data and an active one without user data, and MUST NOT allow deleting an application that has sessions.
 
 #### Scenario: Active session without user data is rejected
-- **WHEN** an `ACTIVE` session is stored without a token hash, subject, access token, access token expiration or last activity
-- **THEN** the database rejects the row
+- **WHEN** an `ACTIVE` session is stored without a token hash, subject, access token or access token expiration
+- **THEN** the repository raises `ConflictError`
+
+#### Scenario: Pending session without login data is rejected
+- **WHEN** a `PENDING` session is stored without a state hash, nonce hash or encrypted code verifier, or a session is stored with an unknown status
+- **THEN** the repository raises `ConflictError`
+
+#### Scenario: Application with sessions
+- **WHEN** an application that has sessions is deleted
+- **THEN** the database refuses with an integrity error, whereas deleting an application without sessions also deletes its origins
+
+#### Scenario: Application lookup
+- **WHEN** `find_by_client_id` is called with a known and then an unknown identifier
+- **THEN** it returns the application for the first and `None` for the second
 
 #### Scenario: Origin lookup is exact
-- **WHEN** `exists` is called with an origin registered for another application or with a different port
-- **THEN** it returns false
-
-#### Scenario: Unknown client id
-- **WHEN** `find_by_client_id` is called with an unknown identifier
-- **THEN** it returns `None`
-
-#### Scenario: Repository lookups
-- **WHEN** `ApplicationsRepository.find_by_client_id` and `ApplicationDomainsRepository.exists` are used
-- **THEN** the first returns the application or `None`, and the second is true only for an exact origin registered for that application
+- **WHEN** `exists` is called with an origin registered for another application, with a different port or with an unregistered host
+- **THEN** it returns false, and true only for the exact origin of that application
 
 ### Requirement: Login start without storing secrets
 `SessionService.start_login` SHALL create a `PENDING` session for an application, redirect URL and client IP, expiring after `login_timeout`, and return a `LoginStart` with the random state, nonce and PKCE code verifier. The database MUST keep only the SHA-256 of the state and nonce and the encrypted verifier, and these values SHALL be excluded from the `repr` of `LoginStart`.
 
 #### Scenario: Pending session created
 - **WHEN** `start_login` is called
-- **THEN** a `PENDING` session exists whose `state_hash` equals the SHA-256 of the returned state and whose verifier is stored encrypted, and `code_verifier(session)` returns the returned verifier
+- **THEN** a `PENDING` session exists with the redirect URL and IP, none of the returned values is stored in the clear, `state_hash` is the SHA-256 of the returned state, and `code_verifier(session)` returns the returned verifier
+
+#### Scenario: Fresh credentials
+- **WHEN** `start_login` is called twice
+- **THEN** the two states, nonces and code verifiers differ, and each verifier has at least 43 characters
 
 #### Scenario: Pending lookup and expiry
-- **WHEN** `find_pending` is called with the state after the login duration has passed, or after the session is no longer `PENDING`
-- **THEN** it returns `None`
+- **WHEN** `find_pending` is called with an unknown state, with the state after `login_timeout` has passed, or after the session is no longer `PENDING`
+- **THEN** it returns `None`, whereas within the login duration it returns the session
 
 #### Scenario: Nonce comparison
 - **WHEN** `nonce_matches` is called with the original nonce, and then with a different one
 - **THEN** it returns true for the first and false for the second
+
+#### Scenario: Representation hides secrets
+- **WHEN** a `LoginStart` is converted with `repr`
+- **THEN** it contains neither the state, the nonce nor the code verifier
 
 ### Requirement: Session activation and authentication by cookie
 `SessionService.activate` SHALL turn a pending session into an `ACTIVE` one, clear its login data and return a new opaque cookie value of which only the SHA-256 is stored. `authenticate` SHALL return the session only when it is `ACTIVE` and not expired, otherwise `None`. `touch` SHALL extend the idle expiration, at most once per `activity_interval`.
 
 #### Scenario: Activation
 - **WHEN** a pending session is activated
-- **THEN** its status is `ACTIVE`, its state hash, nonce hash and verifier are cleared, the idle expiration is the earlier of `idle_timeout` and the absolute expiration, and the returned cookie authenticates it
+- **THEN** its status is `ACTIVE`, its state hash, nonce hash and verifier are cleared so `find_pending` no longer finds it, the idle expiration is the earlier of `idle_timeout` and the absolute expiration, and the returned cookie (not stored in the clear) authenticates it
 
 #### Scenario: Unknown, expired or invalidated cookie
-- **WHEN** `authenticate` receives an unknown cookie value, or the session is idle-expired, absolute-expired or `INVALIDATED`
+- **WHEN** `authenticate` receives an unknown cookie value, or the session is idle-expired, absolute-expired (even if touched meanwhile) or `INVALIDATED`
 - **THEN** it returns `None`
 
 #### Scenario: Tokens are decrypted on demand
 - **WHEN** `access_token` and `refresh_token` are called on an activated session
-- **THEN** they return the original values, and `refresh_token` returns `None` if none was stored
+- **THEN** the stored values are encrypted, the calls return the original tokens, and `refresh_token` returns `None` if none was stored
 
 #### Scenario: Touch after the interval
-- **WHEN** `touch` is called after `activity_interval` since the last activity
-- **THEN** `last_activity_at` is updated and the idle expiration is extended up to the absolute expiration at most
+- **WHEN** `touch` is called once `activity_interval` has passed since the last activity
+- **THEN** `last_activity_at` is updated and the idle expiration becomes now plus `idle_timeout`, never beyond the absolute expiration
 
 #### Scenario: Touch within the interval
 - **WHEN** `touch` is called before `activity_interval` has passed
 - **THEN** the session is not modified
 
-
 ### Requirement: Token refresh primitives
-`SessionService.needs_refresh` SHALL be true when the access token expires within `refresh_window` and false when it has no expiration. `lock_for_refresh` SHALL return the active session locked for the transaction, or `None` when it is missing, not active or locked by another transaction. `store_tokens` SHALL replace the access token and its expiration and record `last_refreshed_at`, keeping the previous refresh token when none is given.
+`needs_refresh` SHALL be true when the access token expires at or before `refresh_window` from now, false when it has no expiration. `lock_for_refresh` SHALL return the active session locked for the transaction, or `None` when it is missing, not active or locked by another transaction. `store_tokens` SHALL replace the access token and its expiration and record `last_refreshed_at`, keeping the previous refresh token when none is given.
 
 #### Scenario: Refresh needed
-- **WHEN** the access token expires in less than `refresh_window`
-- **THEN** `needs_refresh` returns true
+- **WHEN** the access token expires exactly at, or sooner than, `refresh_window` from now
+- **THEN** `needs_refresh` returns true, and false while more time remains or when the session has no access token expiration
 
 #### Scenario: Refresh token kept
 - **WHEN** `store_tokens` is called with `refresh_token=None`
-- **THEN** the stored refresh token is unchanged and the access token is replaced
+- **THEN** the stored refresh token is unchanged, the access token is replaced, `last_refreshed_at` is now and `needs_refresh` is false
+
+#### Scenario: Refresh token replaced
+- **WHEN** `store_tokens` is called with a new refresh token
+- **THEN** the stored refresh token is the new one
+
+#### Scenario: Lock of an active session
+- **WHEN** `lock_for_refresh` is called for an `ACTIVE` session
+- **THEN** it returns that session
 
 #### Scenario: Lock of a non-active session
-- **WHEN** `lock_for_refresh` is called for an `INVALIDATED` session
+- **WHEN** `lock_for_refresh` is called for a `PENDING` or `INVALIDATED` session
 - **THEN** it returns `None`
 
 ### Requirement: Invalidation and deletion of sessions
 `SessionService.invalidate` SHALL mark a session `INVALIDATED` so it stops authenticating. `close_user_sessions` SHALL delete every session of a subject in an application and return the number deleted, and `delete_expired` SHALL delete the invalidated sessions and those whose idle or absolute expiration is before now and return the number deleted. The service and repositories MUST flush but never commit.
 
+#### Scenario: Invalidate
+- **WHEN** `invalidate` is called on an active session
+- **THEN** its status is `INVALIDATED` and its cookie no longer authenticates
+
 #### Scenario: Close user sessions
-- **WHEN** `close_user_sessions` is called for a subject with two sessions in the application and one in another application
-- **THEN** it returns 2 and the session of the other application remains
+- **WHEN** `close_user_sessions` is called for a subject with two sessions in the application, and another subject and another application also have sessions
+- **THEN** it returns 2, those two cookies no longer authenticate and the other sessions remain
 
 #### Scenario: Delete expired
-- **WHEN** `delete_expired` runs with one expired, one invalidated and one valid session
-- **THEN** it returns 2 and the valid session remains
+- **WHEN** `delete_expired` runs with sessions that are idle-expired, absolute-expired or invalidated, an abandoned pending login, and valid active and pending ones
+- **THEN** it returns the number of the first four kinds and only the valid sessions remain
 
 ### Requirement: Session options
 `SessionOptions` SHALL provide defaults (idle 30 minutes, absolute 8 hours, login 10 minutes, refresh window 5 minutes, activity interval 60 seconds, cookie `__Host-session`, secure, `lax`) and MUST raise `ConfigurationError` for invalid values. `from_configuration` SHALL read the keys `oauth:session:*`, keeping the default of missing keys.
 
 #### Scenario: Invalid durations
-- **WHEN** `SessionOptions` is built with `idle_timeout` longer than `absolute_timeout`
+- **WHEN** `SessionOptions` is built with `idle_timeout` longer than `absolute_timeout`, or any duration that is zero or negative
 - **THEN** `ConfigurationError` is raised
 
 #### Scenario: Partial configuration
-- **WHEN** `from_configuration` finds only `oauth:session:idleTimeoutSeconds`
-- **THEN** that duration is set and every other option has its default
+- **WHEN** `from_configuration` finds `oauth:session:idleTimeoutSeconds`, `cookieName`, `cookieSecure` and `cookieSameSite` (for example `Strict`)
+- **THEN** those values are set (the SameSite lower-cased) and every other option has its default
+
+#### Scenario: Invalid configured value
+- **WHEN** `from_configuration` reads a non-positive duration such as `0`
+- **THEN** `ConfigurationError` is raised
 
 #### Scenario: Invalid cookie settings
-- **WHEN** the cookie name is empty, the SameSite is not `lax` or `strict`, or a duration is not positive
+- **WHEN** the cookie name is empty or the SameSite is not `lax` or `strict`
 - **THEN** `ConfigurationError` is raised
 
 ### Requirement: Periodic session cleanup
 `SessionCleanup`, used as an async context manager, SHALL run a pass on entering and then one every `SessionCleanupOptions.interval` until it exits, each deleting expired and invalidated sessions. A failing pass MUST be logged by error type without stopping the process, and `run_once` SHALL return the number deleted and let errors propagate.
 
 #### Scenario: Pass on start
-- **WHEN** the context is entered with expired sessions present
-- **THEN** they are deleted before the block runs
+- **WHEN** the context is entered with expired sessions, invalidated sessions or abandoned logins present
+- **THEN** they are deleted before the block runs and valid sessions remain
+
+#### Scenario: Periodic passes
+- **WHEN** the context stays open for several intervals
+- **THEN** a pass runs every interval and deletes the sessions that expired meanwhile
 
 #### Scenario: Failing pass
-- **WHEN** a pass raises an exception
-- **THEN** the exception is not propagated and the next pass runs after the interval
+- **WHEN** a pass raises an exception, including the one on entering
+- **THEN** the exception is not propagated, only its type (not its message) is logged, and the next pass after the interval deletes the sessions
+
+#### Scenario: Run once
+- **WHEN** `run_once` is called
+- **THEN** it returns the number deleted, and an error of the service propagates
 
 #### Scenario: Double start
 - **WHEN** `__aenter__` is called on an already started instance
-- **THEN** `ConflictError` is raised
+- **THEN** `ConflictError` is raised and the first task keeps running
 
-#### Scenario: Options
-- **WHEN** `SessionCleanupOptions` is built with a non-positive interval, or read from configuration
-- **THEN** `ConfigurationError` is raised for the first, and the second reads `oauth:cleanup:intervalSeconds` with a default of 300 seconds
+#### Scenario: Cleanup interval option
+- **WHEN** `SessionCleanupOptions` is built or read from configuration with an interval of zero or less
+- **THEN** `ConfigurationError` is raised
+
+#### Scenario: Cleanup interval default
+- **WHEN** `from_configuration` finds `oauth:cleanup:intervalSeconds`, or does not find it
+- **THEN** the interval is that number of seconds, or 300 seconds respectively
 
 #### Scenario: Stop
-- **WHEN** the context exits
-- **THEN** no task remains and no more passes run
+- **WHEN** the context exits, or exits without having started
+- **THEN** no task remains, no more passes run and no error is raised
 
 ### Requirement: Session middleware protects requests
 `OAuthSessionMiddleware` SHALL answer `401` with `{"errorCode": "UNAUTHENTICATED"}` and `Cache-Control: no-store` to every HTTP request outside the exempt paths that lacks a cookie of an authenticated session of an enabled application. An authenticated request SHALL reach the app with a `UserSession`, which `UserSession.of(request)` returns or else raises `AuthenticationError`.
 
 #### Scenario: Missing cookie
 - **WHEN** a request to a protected path has no session cookie
-- **THEN** the answer is `401` `UNAUTHENTICATED` and no cookie is deleted
+- **THEN** the answer is `401` `UNAUTHENTICATED` with `no-store`, no cookie is set and the app is not reached
+
+#### Scenario: Unknown, expired or invalidated cookie
+- **WHEN** the cookie is unknown, or its session is expired or invalidated
+- **THEN** the answer is `401` `UNAUTHENTICATED` and the cookie is deleted
 
 #### Scenario: Disabled application
 - **WHEN** the session belongs to an application that is not enabled
-- **THEN** the answer is `401` and the cookie is deleted
+- **THEN** the answer is `401` `UNAUTHENTICATED` and the cookie is deleted
 
 #### Scenario: Authenticated request
 - **WHEN** the cookie authenticates
-- **THEN** the app receives a `UserSession` with the session id, application id, subject, name, email and access token
+- **THEN** the app receives a `UserSession` with the session id, application id, subject, name, email and access token, and its `repr` omits the access token
 
 #### Scenario: Unexpected failure
-- **WHEN** authentication raises an unexpected error
-- **THEN** the answer is `500` with `INTERNAL_ERROR` and the cookie is not deleted
+- **WHEN** authentication raises an unexpected error such as a database failure
+- **THEN** the answer is `500` with `INTERNAL_ERROR`, the cookie is not deleted, the app is not reached and the error message is not logged or returned
 
 #### Scenario: WebSocket
 - **WHEN** a WebSocket connects outside the exempt paths
-- **THEN** it is closed with code 1008
+- **THEN** it is closed with code 1008, while exempt WebSocket paths and non-HTTP scopes such as lifespan pass through
 
 #### Scenario: Activity
-- **WHEN** an authenticated request arrives after `activity_interval`
-- **THEN** the session is extended
+- **WHEN** authenticated requests arrive within and then after `activity_interval`
+- **THEN** the idle expiration is unchanged for the first and extended for the second
+
+#### Scenario: No session in an exempt route
+- **WHEN** `UserSession.of` is called on a request without a `UserSession`, such as an exempt route
+- **THEN** `AuthenticationError` is raised
 
 ### Requirement: Middleware exempt paths
-The middleware SHALL let through without a session the paths in `OAuthSessionMiddlewareOptions.exempt_paths` and everything below them (default `/api/v1/oauth`), and CORS preflight `OPTIONS` requests that carry `Access-Control-Request-Method`. `OAuthSessionMiddlewareOptions` MUST raise `ConfigurationError` for a path that does not start with `/` or ends with `/`, and `from_configuration` SHALL read the comma-separated key `oauth:middleware:exemptPaths`.
+The middleware SHALL let through without a session the `OAuthSessionMiddlewareOptions.exempt_paths` and everything below them (default `/api/v1/oauth`), and CORS preflight `OPTIONS` requests that carry `Access-Control-Request-Method`. `OAuthSessionMiddlewareOptions` MUST raise `ConfigurationError` for a path not starting with `/` or ending with `/`, and `from_configuration` SHALL read the comma-separated key `oauth:middleware:exemptPaths`.
 
 #### Scenario: Exempt prefix
-- **WHEN** a request targets `/api/v1/oauth/login` with the default options
+- **WHEN** a request targets `/api/v1/oauth/login` with the default options, or `/health/live` with `/health` exempt
 - **THEN** it reaches the application without a session
 
 #### Scenario: Similar prefix is not exempt
-- **WHEN** a request targets `/api/v1/oauthx`
+- **WHEN** a request targets `/healthy` with `/health` exempt
 - **THEN** a session is required
 
+#### Scenario: CORS preflight
+- **WHEN** an `OPTIONS` request to a protected path carries `Access-Control-Request-Method`, and another does not
+- **THEN** the first is not stopped by the middleware and the second answers `401`
+
 #### Scenario: Invalid path
-- **WHEN** options are built with `/api/`
+- **WHEN** options are built with `""`, `health`, `/health/` or `/`
 - **THEN** `ConfigurationError` is raised
+
+#### Scenario: Paths from configuration
+- **WHEN** `from_configuration` reads `/health, /docs,`, or finds no key
+- **THEN** the paths are `/health` and `/docs` (trimmed, empty items dropped), or the default, respectively, and an invalid configured path raises `ConfigurationError`
 
 ### Requirement: Transparent token refresh in the middleware
 When the access token expires within the refresh window and a refresh token exists, the middleware SHALL call the client `refresh` while holding the row lock, store the new tokens and give the request the new access token. A provider `AuthenticationError` SHALL invalidate the session and answer `401`; other failures SHALL let the request continue with the current token.
 
 #### Scenario: Successful refresh
 - **WHEN** the access token expires within the window
-- **THEN** the stored tokens are replaced and the `UserSession` carries the new access token
+- **THEN** `refresh` is called once with the refresh token, the stored tokens are replaced, `last_refreshed_at` is set, and this and later requests carry the new access token
+
+#### Scenario: No refresh needed
+- **WHEN** the access token is outside the window, or the session has no refresh token
+- **THEN** `refresh` is not called and the request carries the current access token
 
 #### Scenario: Provider rejects the refresh token
 - **WHEN** `refresh` raises `AuthenticationError`
-- **THEN** the session is `INVALIDATED`, the answer is `401` and the cookie is deleted
+- **THEN** the session is `INVALIDATED`, the answer is `401` `UNAUTHENTICATED`, the cookie is deleted and the app is not reached
 
-#### Scenario: Provider unavailable
-- **WHEN** `refresh` raises `IdentityProviderError`
-- **THEN** the request continues with the current access token
+#### Scenario: Provider unavailable or failing
+- **WHEN** `refresh` raises `IdentityProviderError` or any other exception
+- **THEN** the request continues with the current access token, the session stays `ACTIVE` and a later request refreshes again
 
 #### Scenario: Lock taken
 - **WHEN** another request holds the lock of the session
 - **THEN** the request continues with the current token and `refresh` is not called
+
+#### Scenario: Refreshed meanwhile
+- **WHEN** another request refreshed the tokens between the check and the lock
+- **THEN** `refresh` is not called again

@@ -17,6 +17,7 @@
 
 ## Risks / Trade-offs
 - The refresh holds a row lock while calling the provider; a slow provider delays only the requests that hold the lock, the others continue with the current token.
+- SQLite ignores `SKIP LOCKED`, so the lock scenario is only exercised against PostgreSQL.
 - `activity_interval` reduces writes at the cost of a coarser idle expiration.
 - The cleanup deletes with strict comparison (`<`), authentication treats `<=` as expired, so a row can be rejected for a moment before it can be deleted.
 
