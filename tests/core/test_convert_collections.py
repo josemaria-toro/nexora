@@ -79,3 +79,8 @@ def test_rejects_an_item_that_cannot_be_converted() -> None:
 def test_rejects_nested_lists(item_type: object) -> None:
     with pytest.raises(TypeCastError, match="Nested"):
         Convert.to_list("1, 2", item_type)  # type: ignore[call-overload]
+
+
+def test_to_list_rejects_deeply_nested_json() -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_list("[" * 100000)

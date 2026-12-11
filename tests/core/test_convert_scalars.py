@@ -106,3 +106,61 @@ def test_converts_to_boolean(value: object, expected: bool) -> None:
 def test_rejects_a_value_that_is_not_a_boolean(value: object) -> None:
     with pytest.raises(TypeCastError):
         Convert.to_boolean(value)
+
+
+@pytest.mark.parametrize(
+    "value", ["nan", "inf", "-inf", "1e999", float("nan"), float("inf")]
+)
+def test_to_float_rejects_non_finite_and_huge_values(value: object) -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_float(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["NaN", "sNaN", "Infinity", "-Infinity", float("nan"), float("inf")],
+)
+def test_to_decimal_rejects_non_finite_and_huge_values(value: object) -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_decimal(value)
+
+
+@pytest.mark.parametrize("value", ["1_0", "\N{FULLWIDTH DIGIT NINE}", "+", "-"])
+def test_to_integer_rejects_non_ascii_digit_text_and_huge_text(value: object) -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_integer(value)
+
+
+def test_to_integer_accepts_signed_ascii_digits() -> None:
+    assert Convert.to_integer(" -12 ") == -12
+    assert Convert.to_integer("+7") == 7
+
+
+def test_to_string_rejects_a_huge_integer() -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_string(10**5000)
+
+
+def test_to_enum_rejects_a_huge_integer() -> None:
+    import enum
+
+    class Color(enum.Enum):
+        RED = "red"
+
+    with pytest.raises(TypeCastError):
+        Convert.to_enum(10**5000, Color)
+
+
+def test_to_float_rejects_an_integer_above_the_float_range() -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_float(10**400)
+
+
+def test_to_decimal_rejects_a_huge_integer() -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_decimal(10**5000)
+
+
+def test_to_integer_rejects_huge_text() -> None:
+    with pytest.raises(TypeCastError):
+        Convert.to_integer("1" * 5000)

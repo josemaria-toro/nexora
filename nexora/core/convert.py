@@ -1,5 +1,7 @@
 import json
 import logging
+import math
+import re
 from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Any, ClassVar, cast, get_args, get_origin, overload
@@ -21,6 +23,7 @@ class Convert:
 
     _FALSE_TEXTS: ClassVar[frozenset[str]] = frozenset({"false", "0", "no", "off"})
     _TRUE_TEXTS: ClassVar[frozenset[str]] = frozenset({"true", "1", "yes", "on"})
+    _INTEGER_PATTERN: ClassVar[re.Pattern[str]] = re.compile(r"[+-]?[0-9]+")
 
     @staticmethod
     def to[T](value: object, target: type[T]) -> T:
@@ -107,11 +110,15 @@ class Convert:
             raise Convert._error("Value is not a decimal")
         try:
             if isinstance(value, str):
-                return Decimal(value.strip())
-            if isinstance(value, int | float):
-                return Decimal(str(value))
-        except InvalidOperation:
+                result = Decimal(value.strip())
+            elif isinstance(value, int | float):
+                result = Decimal(str(value))
+            else:
+                raise Convert._error("Value is not a decimal")
+        except (InvalidOperation, ValueError, OverflowError):
             raise Convert._error("Value is not a decimal") from None
+        if result.is_finite():
+            return result
         raise Convert._error("Value is not a decimal")
 
     @staticmethod
@@ -131,7 +138,10 @@ class Convert:
         Raises:
             TypeCastError: If there is no such member.
         """
-        text = str(value).strip()
+        try:
+            text = str(value).strip()
+        except (ValueError, RecursionError):
+            raise Convert._error("Value is not a member of the enumeration") from None
         for member in target:
             if member.name == text or str(member.value) == text:
                 return member
@@ -152,13 +162,19 @@ class Convert:
         """
         if isinstance(value, bool):
             raise Convert._error("Value is not a number")
+        candidate: int | float | str
         if isinstance(value, int | float):
-            return float(value)
-        if isinstance(value, str):
-            try:
-                return float(value.strip())
-            except ValueError:
-                raise Convert._error("Value is not a number") from None
+            candidate = value
+        elif isinstance(value, str):
+            candidate = value.strip()
+        else:
+            raise Convert._error("Value is not a number")
+        try:
+            result = float(candidate)
+        except (ValueError, OverflowError):
+            raise Convert._error("Value is not a number") from None
+        if math.isfinite(result):
+            return result
         raise Convert._error("Value is not a number")
 
     @staticmethod
@@ -182,10 +198,12 @@ class Convert:
         if isinstance(value, float) and value.is_integer():
             return int(value)
         if isinstance(value, str):
-            try:
-                return int(value.strip())
-            except ValueError:
-                raise Convert._error("Value is not an integer") from None
+            text = value.strip()
+            if Convert._INTEGER_PATTERN.fullmatch(text):
+                try:
+                    return int(text)
+                except ValueError:
+                    pass
         raise Convert._error("Value is not an integer")
 
     @overload
@@ -238,7 +256,10 @@ class Convert:
         if isinstance(value, bool):
             return "true" if value else "false"
         if isinstance(value, str | int | float | Decimal):
-            return str(value)
+            try:
+                return str(value)
+            except ValueError:
+                raise Convert._error("Value is not text") from None
         raise Convert._error("Value is not text")
 
     @staticmethod
@@ -258,7 +279,7 @@ class Convert:
         if text.startswith("["):
             try:
                 parsed = json.loads(text)
-            except json.JSONDecodeError:
+            except (ValueError, RecursionError):
                 raise Convert._error("Value is not a valid JSON list") from None
             return list(parsed)
         return [item.strip() for item in text.split(",")]
