@@ -28,26 +28,6 @@ class BaseCache(ABC):
         """
 
     @abstractmethod
-    async def set(self, key: str, value: object, ttl: timedelta | None = None) -> None:
-        """Store an element under a key, replacing the one it already holds.
-
-        Unlike ``add`` it never fails because the key exists, so a value can be
-        refreshed in a single operation.
-
-        Args:
-            key: The key of the element.
-            value: The element to store.
-            ttl: The time to live of the element, a positive duration. When it is
-                ``None`` the default time to live of the cache is used.
-
-        Raises:
-            OverflowError: If the key holds no live element and no more live
-                elements fit in the cache. The existing element is kept.
-            ValueError: If the time to live is not positive. The existing element
-                is kept.
-        """
-
-    @abstractmethod
     async def get[T](self, key: str, expected_type: type[T]) -> T:
         """Get the element stored under a key.
 
@@ -75,4 +55,24 @@ class BaseCache(ABC):
 
         Raises:
             NotFoundError: If the key does not exist or its element has expired.
+        """
+
+    @abstractmethod
+    async def set(self, key: str, value: object, ttl: timedelta | None = None) -> None:
+        """Store an element under a key, replacing the one it already holds.
+
+        Unlike ``add`` it never fails because the key exists, so a value can be
+        refreshed in a single operation.
+
+        Args:
+            key: The key of the element.
+            value: The element to store.
+            ttl: The time to live of the element, a positive duration. When it is
+                ``None`` the default time to live of the cache is used.
+
+        Raises:
+            OverflowError: If the key holds no live element and no more live
+                elements fit in the cache. The existing element is kept.
+            ValueError: If the time to live is not positive. The existing element
+                is kept.
         """

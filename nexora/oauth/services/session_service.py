@@ -49,6 +49,16 @@ class SessionService:
         self._options = options
         self._clock = clock or self._utc_now
 
+    def access_token(self, session: SessionModel) -> str | None:
+        """Return the decrypted access token of an active session."""
+        encrypted = session.access_token_encrypted
+        return None if encrypted is None else self._cipher.decrypt(encrypted)
+
+    def access_token_expires_at(self, session: SessionModel) -> datetime | None:
+        """Return the expiration of the access token of a session, in UTC."""
+        expires_at = session.access_token_expires_at
+        return None if expires_at is None else self._aware(expires_at)
+
     async def activate(
         self,
         session: SessionModel,
@@ -96,16 +106,6 @@ class SessionService:
         logger.info("Session activated: id=%s subject=%s", session.id, subject)
         return cookie_value
 
-    def access_token_expires_at(self, session: SessionModel) -> datetime | None:
-        """Return the expiration of the access token of a session, in UTC."""
-        expires_at = session.access_token_expires_at
-        return None if expires_at is None else self._aware(expires_at)
-
-    def access_token(self, session: SessionModel) -> str | None:
-        """Return the decrypted access token of an active session."""
-        encrypted = session.access_token_encrypted
-        return None if encrypted is None else self._cipher.decrypt(encrypted)
-
     async def authenticate(self, cookie_value: str) -> SessionModel | None:
         """Return the session of a cookie value if it is valid.
 
@@ -133,21 +133,6 @@ class SessionService:
         logger.debug("Session authenticated: id=%s", session.id)
         return session
 
-    async def close_user_sessions(self, application_id: UUID, subject: str) -> int:
-        """Delete every session of a user in an application.
-
-        Returns:
-            The number of sessions deleted.
-        """
-        count = await self._sessions.delete_by_subject(application_id, subject)
-        logger.info(
-            "User sessions closed: application_id=%s subject=%s count=%s",
-            application_id,
-            subject,
-            count,
-        )
-        return count
-
     def binding_matches(self, session: SessionModel, binding: str | None) -> bool:
         """Tell whether a value is the browser binding of a pending session.
 
@@ -166,6 +151,21 @@ class SessionService:
             logger.warning("Login binding mismatch: id=%s", session.id)
             return False
         return True
+
+    async def close_user_sessions(self, application_id: UUID, subject: str) -> int:
+        """Delete every session of a user in an application.
+
+        Returns:
+            The number of sessions deleted.
+        """
+        count = await self._sessions.delete_by_subject(application_id, subject)
+        logger.info(
+            "User sessions closed: application_id=%s subject=%s count=%s",
+            application_id,
+            subject,
+            count,
+        )
+        return count
 
     def code_verifier(self, session: SessionModel) -> str | None:
         """Return the decrypted code verifier of a pending session."""
@@ -342,15 +342,15 @@ class SessionService:
         )
         logger.debug("Session activity recorded: id=%s", session.id)
 
+    @staticmethod
+    def _aware(value: datetime) -> datetime:
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+
     def _expired(self, session: SessionModel, now: datetime) -> bool:
         return (
             self._aware(session.idle_expires_at) <= now
             or self._aware(session.absolute_expires_at) <= now
         )
-
-    @staticmethod
-    def _aware(value: datetime) -> datetime:
-        return value if value.tzinfo else value.replace(tzinfo=UTC)
 
     @staticmethod
     def _hash(value: str) -> str:

@@ -258,31 +258,6 @@ class BaseRepository[M: BaseModel]:
             if value is not None:
                 setattr(target, name, value)
 
-    def _map_integrity_error(
-        self, error: IntegrityError
-    ) -> ArgumentError | ConflictError:
-        name = self._model_type.__name__
-        if self._is_unique_violation(error):
-            logger.warning("Unique violation on %s", name)
-            return self._conflict()
-        logger.warning("Integrity violation on %s", name)
-        return ArgumentError(f"The {name} has a value that violates a constraint")
-
-    async def _load(self, identifier: UUID | None) -> M:
-        row = (
-            None
-            if identifier is None
-            else await self._session.get(self._model_type, identifier)
-        )
-        if row is None:
-            raise NotFoundError(f"The {self._model_type.__name__} was not found")
-        return row
-
-    def _stale(self) -> ConflictError:
-        name = self._model_type.__name__
-        logger.warning("Stale version on %s", name)
-        return ConflictError(f"The {name} was changed by someone else")
-
     @staticmethod
     def _is_stale(source: BaseModel, row: BaseModel) -> bool:
         if not isinstance(source, VersionedModel) or not isinstance(
@@ -297,6 +272,31 @@ class BaseRepository[M: BaseModel]:
         return getattr(original, "sqlstate", None) == "23505" or (
             getattr(original, "sqlite_errorcode", None) in (1555, 2067)
         )
+
+    async def _load(self, identifier: UUID | None) -> M:
+        row = (
+            None
+            if identifier is None
+            else await self._session.get(self._model_type, identifier)
+        )
+        if row is None:
+            raise NotFoundError(f"The {self._model_type.__name__} was not found")
+        return row
+
+    def _map_integrity_error(
+        self, error: IntegrityError
+    ) -> ArgumentError | ConflictError:
+        name = self._model_type.__name__
+        if self._is_unique_violation(error):
+            logger.warning("Unique violation on %s", name)
+            return self._conflict()
+        logger.warning("Integrity violation on %s", name)
+        return ArgumentError(f"The {name} has a value that violates a constraint")
+
+    def _stale(self) -> ConflictError:
+        name = self._model_type.__name__
+        logger.warning("Stale version on %s", name)
+        return ConflictError(f"The {name} was changed by someone else")
 
     @staticmethod
     def _utc_now() -> datetime:

@@ -107,6 +107,21 @@ class OAuthSessionMiddleware:
         scope["state"] = {**scope.get("state", {}), STATE_KEY: user}
         await self._app(scope, receive, send)
 
+    def _answer(
+        self, status: int, code: OAuthErrorCode, *, expire: bool
+    ) -> JSONResponse:
+        response = JSONResponse({"errorCode": code.value}, status_code=status)
+        response.headers["Cache-Control"] = "no-store"
+        if expire:
+            response.delete_cookie(
+                self._session_options.cookie_name,
+                path="/",
+                secure=self._session_options.cookie_secure,
+                httponly=True,
+                samesite=self._session_options.cookie_same_site,
+            )
+        return response
+
     async def _authenticate(self, value: str | None) -> tuple[UserSession | None, bool]:
         """Return the session of a cookie and whether a refresh rejected it."""
         if not value:
@@ -153,6 +168,29 @@ class OAuthSessionMiddleware:
             False,
         )
 
+    def _exempt(self, scope: Scope) -> bool:
+        if scope["type"] == "http" and scope["method"] == "OPTIONS":
+            headers = HTTPConnection(scope).headers
+            if "access-control-request-method" in headers:
+                return True
+        path = scope["path"]
+        return any(
+            path == exempt or path.startswith(f"{exempt}/")
+            for exempt in self._options.exempt_paths
+        )
+
+    def _parts(self, unit: UnitOfWork) -> tuple[ApplicationsRepository, SessionService]:
+        session = unit.session
+        return (
+            ApplicationsRepository(session, self._clock),
+            SessionService(
+                SessionsRepository(session, self._clock),
+                self._cipher,
+                self._session_options,
+                self._clock,
+            ),
+        )
+
     async def _refresh(
         self, session: SessionModel, application: ApplicationModel
     ) -> tuple[str | None, datetime | None, bool]:
@@ -195,41 +233,3 @@ class OAuthSessionMiddleware:
         except Exception as failure:
             logger.warning("Session refresh failed: %s", type(failure).__name__)
             return None, None, False
-
-    def _parts(self, unit: UnitOfWork) -> tuple[ApplicationsRepository, SessionService]:
-        session = unit.session
-        return (
-            ApplicationsRepository(session, self._clock),
-            SessionService(
-                SessionsRepository(session, self._clock),
-                self._cipher,
-                self._session_options,
-                self._clock,
-            ),
-        )
-
-    def _exempt(self, scope: Scope) -> bool:
-        if scope["type"] == "http" and scope["method"] == "OPTIONS":
-            headers = HTTPConnection(scope).headers
-            if "access-control-request-method" in headers:
-                return True
-        path = scope["path"]
-        return any(
-            path == exempt or path.startswith(f"{exempt}/")
-            for exempt in self._options.exempt_paths
-        )
-
-    def _answer(
-        self, status: int, code: OAuthErrorCode, *, expire: bool
-    ) -> JSONResponse:
-        response = JSONResponse({"errorCode": code.value}, status_code=status)
-        response.headers["Cache-Control"] = "no-store"
-        if expire:
-            response.delete_cookie(
-                self._session_options.cookie_name,
-                path="/",
-                secure=self._session_options.cookie_secure,
-                httponly=True,
-                samesite=self._session_options.cookie_same_site,
-            )
-        return response

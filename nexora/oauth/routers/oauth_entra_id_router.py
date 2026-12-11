@@ -78,52 +78,8 @@ class OAuthEntraIDRouter(APIRouter):
             "/logout", self._logout, methods=["POST"], response_model=None
         )
 
-    async def _login(
-        self,
-        request: Request,
-        client_id: str | None = Query(default=None, alias="clientId"),
-        redirect_url: str | None = Query(default=None, alias="redirectUrl"),
-    ) -> Response:
-        logger.debug("Login requested")
-        try:
-            async with UnitOfWork(self._database) as unit:
-                applications, domains, service = self._parts(unit)
-                application = (
-                    await applications.find_by_client_id(client_id)
-                    if client_id
-                    else None
-                )
-                if application is None or not application.is_enabled:
-                    return self._reject(request, OAuthErrorCode.INVALID_CLIENT)
-                normalized = self._normalize(redirect_url)
-                if normalized is None or not await domains.exists(
-                    application.id, self._origin(normalized)
-                ):
-                    return self._reject(
-                        request, OAuthErrorCode.INVALID_REDIRECT_URL, application.id
-                    )
-                try:
-                    start = await service.start_login(
-                        application.id, normalized, self._client_address(request)
-                    )
-                except RateLimitError:
-                    return self._too_many_logins()
-                url = self._client.authorization_url(
-                    application, start.state, start.nonce, start.code_verifier
-                )
-        except Exception as error:
-            return self._internal_error("login", error)
-        response = RedirectResponse(url, status_code=302)
-        response.set_cookie(
-            _BINDING_COOKIE,
-            start.browser_binding,
-            max_age=int(self._session_options.login_timeout.total_seconds()),
-            path=self._callback_path,
-            secure=self._session_options.cookie_secure,
-            httponly=True,
-            samesite="lax",
-        )
-        return self._finish(response)
+    def _bad_request(self, code: OAuthErrorCode) -> Response:
+        return self._finish(JSONResponse({"errorCode": code.value}, status_code=400))
 
     async def _callback(
         self,
@@ -142,6 +98,14 @@ class OAuthEntraIDRouter(APIRouter):
             samesite="lax",
         )
         return response
+
+    def _client_address(self, request: Request) -> str:
+        if self._options.behind_proxy:
+            forwarded = request.headers.get("x-forwarded-for", "")
+            last = forwarded.rsplit(",", 1)[-1].strip()
+            if last:
+                return last
+        return request.client.host if request.client else "unknown"
 
     async def _complete_login(
         self,
@@ -244,6 +208,95 @@ class OAuthEntraIDRouter(APIRouter):
         )
         return self._finish(response)
 
+    async def _fail(
+        self,
+        request: Request,
+        application: ApplicationModel,
+        state: str,
+        code: OAuthErrorCode,
+    ) -> Response:
+        self._log_rejection(request, code, application.id)
+        try:
+            async with UnitOfWork(self._database) as unit:
+                _, _, service = self._parts(unit)
+                pending = await service.find_pending(state)
+                if pending is not None:
+                    await service.invalidate(pending)
+        except Exception as failure:
+            logger.error("OAuth login was not invalidated: %s", type(failure).__name__)
+        return self._redirect_error(application, code)
+
+    @staticmethod
+    def _finish(response: Response) -> Response:
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def _internal_error(self, endpoint: str, error: Exception) -> Response:
+        logger.error("OAuth %s failed: %s", endpoint, type(error).__name__)
+        return self._finish(
+            JSONResponse(
+                {"errorCode": OAuthErrorCode.INTERNAL_ERROR.value}, status_code=500
+            )
+        )
+
+    def _log_rejection(
+        self, request: Request, code: OAuthErrorCode, application_id: UUID | None
+    ) -> None:
+        """Warn about a rejected login without state, code, cookies or tokens."""
+        logger.warning(
+            "OAuth login rejected: code=%s application_id=%s client=%r",
+            code.value,
+            application_id,
+            self._client_address(request),
+        )
+
+    async def _login(
+        self,
+        request: Request,
+        client_id: str | None = Query(default=None, alias="clientId"),
+        redirect_url: str | None = Query(default=None, alias="redirectUrl"),
+    ) -> Response:
+        logger.debug("Login requested")
+        try:
+            async with UnitOfWork(self._database) as unit:
+                applications, domains, service = self._parts(unit)
+                application = (
+                    await applications.find_by_client_id(client_id)
+                    if client_id
+                    else None
+                )
+                if application is None or not application.is_enabled:
+                    return self._reject(request, OAuthErrorCode.INVALID_CLIENT)
+                normalized = self._normalize(redirect_url)
+                if normalized is None or not await domains.exists(
+                    application.id, self._origin(normalized)
+                ):
+                    return self._reject(
+                        request, OAuthErrorCode.INVALID_REDIRECT_URL, application.id
+                    )
+                try:
+                    start = await service.start_login(
+                        application.id, normalized, self._client_address(request)
+                    )
+                except RateLimitError:
+                    return self._too_many_logins()
+                url = self._client.authorization_url(
+                    application, start.state, start.nonce, start.code_verifier
+                )
+        except Exception as error:
+            return self._internal_error("login", error)
+        response = RedirectResponse(url, status_code=302)
+        response.set_cookie(
+            _BINDING_COOKIE,
+            start.browser_binding,
+            max_age=int(self._session_options.login_timeout.total_seconds()),
+            path=self._callback_path,
+            secure=self._session_options.cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+        return self._finish(response)
+
     async def _logout(self, request: Request) -> Response:
         logger.debug("Logout requested")
         value = request.cookies.get(self._session_options.cookie_name)
@@ -273,98 +326,6 @@ class OAuthEntraIDRouter(APIRouter):
             samesite=self._session_options.cookie_same_site,
         )
         return self._finish(response)
-
-    async def _fail(
-        self,
-        request: Request,
-        application: ApplicationModel,
-        state: str,
-        code: OAuthErrorCode,
-    ) -> Response:
-        self._log_rejection(request, code, application.id)
-        try:
-            async with UnitOfWork(self._database) as unit:
-                _, _, service = self._parts(unit)
-                pending = await service.find_pending(state)
-                if pending is not None:
-                    await service.invalidate(pending)
-        except Exception as failure:
-            logger.error("OAuth login was not invalidated: %s", type(failure).__name__)
-        return self._redirect_error(application, code)
-
-    def _redirect_error(
-        self, application: ApplicationModel, code: OAuthErrorCode
-    ) -> Response:
-        url = self._with_params(
-            application.error_url, {"success": "false", "errorCode": code.value}
-        )
-        return self._finish(RedirectResponse(url, status_code=302))
-
-    def _parts(
-        self, unit: UnitOfWork
-    ) -> tuple[ApplicationsRepository, ApplicationDomainsRepository, SessionService]:
-        session = unit.session
-        return (
-            ApplicationsRepository(session, self._clock),
-            ApplicationDomainsRepository(session, self._clock),
-            SessionService(
-                SessionsRepository(session, self._clock),
-                self._cipher,
-                self._session_options,
-                self._clock,
-            ),
-        )
-
-    def _client_address(self, request: Request) -> str:
-        if self._options.behind_proxy:
-            forwarded = request.headers.get("x-forwarded-for", "")
-            last = forwarded.rsplit(",", 1)[-1].strip()
-            if last:
-                return last
-        return request.client.host if request.client else "unknown"
-
-    def _reject(
-        self, request: Request, code: OAuthErrorCode, application_id: UUID | None = None
-    ) -> Response:
-        """Log a rejected request and answer ``400`` with its error code."""
-        self._log_rejection(request, code, application_id)
-        return self._bad_request(code)
-
-    def _log_rejection(
-        self, request: Request, code: OAuthErrorCode, application_id: UUID | None
-    ) -> None:
-        """Warn about a rejected login without state, code, cookies or tokens."""
-        logger.warning(
-            "OAuth login rejected: code=%s application_id=%s client=%r",
-            code.value,
-            application_id,
-            self._client_address(request),
-        )
-
-    def _too_many_logins(self) -> Response:
-        """Answer ``429`` with the time after which the pending logins expire."""
-        retry_after = int(self._session_options.login_timeout.total_seconds())
-        response = JSONResponse(
-            {"errorCode": OAuthErrorCode.TOO_MANY_LOGINS.value}, status_code=429
-        )
-        response.headers["Retry-After"] = str(retry_after)
-        return self._finish(response)
-
-    def _bad_request(self, code: OAuthErrorCode) -> Response:
-        return self._finish(JSONResponse({"errorCode": code.value}, status_code=400))
-
-    def _internal_error(self, endpoint: str, error: Exception) -> Response:
-        logger.error("OAuth %s failed: %s", endpoint, type(error).__name__)
-        return self._finish(
-            JSONResponse(
-                {"errorCode": OAuthErrorCode.INTERNAL_ERROR.value}, status_code=500
-            )
-        )
-
-    @staticmethod
-    def _finish(response: Response) -> Response:
-        response.headers["Cache-Control"] = "no-store"
-        return response
 
     @staticmethod
     def _normalize(url: str | None) -> str | None:
@@ -397,6 +358,45 @@ class OAuthEntraIDRouter(APIRouter):
             "" if port is None or port == _DEFAULT_PORTS[parts.scheme] else f":{port}"
         )
         return f"{parts.scheme}://{host}{suffix}"
+
+    def _parts(
+        self, unit: UnitOfWork
+    ) -> tuple[ApplicationsRepository, ApplicationDomainsRepository, SessionService]:
+        session = unit.session
+        return (
+            ApplicationsRepository(session, self._clock),
+            ApplicationDomainsRepository(session, self._clock),
+            SessionService(
+                SessionsRepository(session, self._clock),
+                self._cipher,
+                self._session_options,
+                self._clock,
+            ),
+        )
+
+    def _redirect_error(
+        self, application: ApplicationModel, code: OAuthErrorCode
+    ) -> Response:
+        url = self._with_params(
+            application.error_url, {"success": "false", "errorCode": code.value}
+        )
+        return self._finish(RedirectResponse(url, status_code=302))
+
+    def _reject(
+        self, request: Request, code: OAuthErrorCode, application_id: UUID | None = None
+    ) -> Response:
+        """Log a rejected request and answer ``400`` with its error code."""
+        self._log_rejection(request, code, application_id)
+        return self._bad_request(code)
+
+    def _too_many_logins(self) -> Response:
+        """Answer ``429`` with the time after which the pending logins expire."""
+        retry_after = int(self._session_options.login_timeout.total_seconds())
+        response = JSONResponse(
+            {"errorCode": OAuthErrorCode.TOO_MANY_LOGINS.value}, status_code=429
+        )
+        response.headers["Retry-After"] = str(retry_after)
+        return self._finish(response)
 
     @staticmethod
     def _with_params(url: str, params: dict[str, str]) -> str:

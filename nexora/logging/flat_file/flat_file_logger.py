@@ -81,26 +81,15 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
             self.release()
         super().close()
 
+    def _highest_number(self) -> int:
+        return max(self._numbered(), default=0)
+
     def _numbered(self) -> dict[int, Path]:
         return {
             int(match.group(1)): entry
             for entry in self._path.parent.iterdir()
             if (match := self._pattern.fullmatch(entry.name))
         }
-
-    def _highest_number(self) -> int:
-        return max(self._numbered(), default=0)
-
-    def _prune(self, record: logging.LogRecord) -> None:
-        keep = self._options.max_files
-        if keep is None:
-            return
-        try:
-            numbered = self._numbered()
-            for number in sorted(numbered)[: max(len(numbered) - keep, 0)]:
-                numbered[number].unlink()
-        except OSError:
-            self.handleError(record)
 
     def _open(self) -> IO[str]:
         flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
@@ -116,6 +105,17 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
         except BaseException:
             os.close(descriptor)
             raise
+
+    def _prune(self, record: logging.LogRecord) -> None:
+        keep = self._options.max_files
+        if keep is None:
+            return
+        try:
+            numbered = self._numbered()
+            for number in sorted(numbered)[: max(len(numbered) - keep, 0)]:
+                numbered[number].unlink()
+        except OSError:
+            self.handleError(record)
 
     def _rotate(self, record: logging.LogRecord) -> None:
         try:

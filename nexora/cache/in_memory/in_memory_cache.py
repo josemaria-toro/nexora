@@ -78,13 +78,6 @@ class InMemoryCache(BaseCache):
         logger.debug("Element added: key=%s", key)
 
     @override
-    async def set(self, key: str, value: object, ttl: timedelta | None = None) -> None:
-        effective_ttl = self._resolve_ttl(key, ttl)
-        logger.debug("Setting element: key=%s ttl=%s", key, effective_ttl)
-        self._store(key, value, effective_ttl, replace=True)
-        logger.debug("Element set: key=%s", key)
-
-    @override
     async def get[T](self, key: str, expected_type: type[T]) -> T:
         logger.debug("Getting element: key=%s expected=%s", key, expected_type)
         entry = self._find_live(key)
@@ -115,6 +108,13 @@ class InMemoryCache(BaseCache):
         del self._entries[key]
         logger.debug("Element removed: key=%s", key)
 
+    @override
+    async def set(self, key: str, value: object, ttl: timedelta | None = None) -> None:
+        effective_ttl = self._resolve_ttl(key, ttl)
+        logger.debug("Setting element: key=%s ttl=%s", key, effective_ttl)
+        self._store(key, value, effective_ttl, replace=True)
+        logger.debug("Element set: key=%s", key)
+
     async def _cleanup_loop(self) -> None:
         interval = self._options.cleanup_interval.total_seconds()
         while True:
@@ -123,6 +123,20 @@ class InMemoryCache(BaseCache):
                 self._purge_expired()
             except Exception:
                 logger.exception("Cache cleanup pass failed")
+
+    def _ensure_room(self, key: str) -> None:
+        if len(self._entries) < self._options.max_items:
+            return
+        self._purge_expired()
+        if len(self._entries) >= self._options.max_items:
+            logger.warning(
+                "Business rule violated (cache is full): key=%s max=%s",
+                key,
+                self._options.max_items,
+            )
+            raise OverflowError(
+                f"The cache is full: max_items={self._options.max_items}"
+            )
 
     def _find_live(self, key: str) -> InMemoryCacheEntry | None:
         entry = self._entries.get(key)
@@ -174,17 +188,3 @@ class InMemoryCache(BaseCache):
         expires_at = self._clock() + ttl.total_seconds()
         self._entries[key] = InMemoryCacheEntry(value, expires_at)
         self._next_expiry = min(self._next_expiry, expires_at)
-
-    def _ensure_room(self, key: str) -> None:
-        if len(self._entries) < self._options.max_items:
-            return
-        self._purge_expired()
-        if len(self._entries) >= self._options.max_items:
-            logger.warning(
-                "Business rule violated (cache is full): key=%s max=%s",
-                key,
-                self._options.max_items,
-            )
-            raise OverflowError(
-                f"The cache is full: max_items={self._options.max_items}"
-            )
