@@ -8,6 +8,8 @@ from nexora.errors import ConfigurationError, NotFoundError
 
 logger = logging.getLogger(__name__)
 
+_SECURE_COOKIE_PREFIXES = ("__Host-", "__Secure-")
+
 
 @dataclass(frozen=True)
 class SessionOptions:
@@ -32,7 +34,9 @@ class SessionOptions:
     Raises:
         ConfigurationError: If a duration is not positive or the idle timeout is
             longer than the absolute one, or the activity interval is longer than
-            half of the idle one, or the limit of pending logins is below 1.
+            half of the idle one, or the limit of pending logins is below 1, or the
+            cookie name has the ``__Host-`` or ``__Secure-`` prefix while
+            ``cookie_secure`` is false (browsers discard such a cookie).
     """
 
     idle_timeout: timedelta = timedelta(minutes=30)
@@ -69,6 +73,14 @@ class SessionOptions:
             )
         if not self.cookie_name:
             raise ConfigurationError("The cookie name cannot be empty")
+        if not self.cookie_secure and self.cookie_name.startswith(
+            _SECURE_COOKIE_PREFIXES
+        ):
+            logger.error("Invalid session options: cookie_secure=False with a prefix")
+            raise ConfigurationError(
+                "The option cookie_secure must be true when the cookie name has the "
+                "__Host- or __Secure- prefix"
+            )
         if self.cookie_same_site not in ("lax", "strict"):
             raise ConfigurationError("The cookie SameSite must be lax or strict")
 
