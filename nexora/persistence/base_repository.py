@@ -43,6 +43,7 @@ class BaseRepository[M: BaseModel]:
     """
 
     PAGE_SIZES: ClassVar[tuple[int, ...]] = (10, 25, 50, 100)
+    MAX_PAGE: ClassVar[int] = 10_000
 
     _model: ClassVar[type[BaseModel] | None] = None
 
@@ -76,12 +77,23 @@ class BaseRepository[M: BaseModel]:
 
         Raises:
             NotFoundError: If the row does not exist.
+            ConflictError: If the row is still referenced or the database rejects
+                the deletion. The session remains usable.
         """
         identifier = target if isinstance(target, UUID) else target.id
         logger.debug("Deleting %s: id=%s", self._model_type.__name__, identifier)
         row = await self._load(identifier)
-        await self._session.delete(row)
-        await self._session.flush()
+        try:
+            async with self._session.begin_nested():
+                await self._session.delete(row)
+                await self._session.flush()
+        except IntegrityError:
+            logger.warning(
+                "Deleting %s rejected by the database: id=%s",
+                self._model_type.__name__,
+                identifier,
+            )
+            raise ConflictError(f"The {self._model_type.__name__} is in use") from None
 
     async def insert(self, model: M) -> M:
         """Insert a model.
@@ -98,6 +110,8 @@ class BaseRepository[M: BaseModel]:
         Raises:
             ConflictError: If a row with that identifier exists or a unique value is
                 repeated. The session remains usable.
+            ArgumentError: If a value violates another database constraint (foreign
+                key, not null or check). The session remains usable.
         """
         if model.id is None:
             model.id = IdentifierGenerator.uuid7()
@@ -109,8 +123,8 @@ class BaseRepository[M: BaseModel]:
             async with self._session.begin_nested():
                 self._session.add(model)
                 await self._session.flush()
-        except IntegrityError:
-            raise self._conflict() from None
+        except IntegrityError as error:
+            raise self._map_integrity_error(error) from None
         return model
 
     async def select(self, identifier: UUID) -> M:
@@ -152,10 +166,13 @@ class BaseRepository[M: BaseModel]:
             it has no items when none matches or the page is beyond the last one.
 
         Raises:
-            ArgumentError: If the page number or the page size is not valid.
+            ArgumentError: If the page number is not between 1 and ``MAX_PAGE``, or
+                the page size is not valid.
         """
         if isinstance(page, bool) or not isinstance(page, int) or page < 1:
             raise ArgumentError("The page number must be a positive integer")
+        if page > self.MAX_PAGE:
+            raise ArgumentError(f"The page number must not exceed {self.MAX_PAGE}")
         if (
             isinstance(page_size, bool)
             or not isinstance(page_size, int)
@@ -199,28 +216,43 @@ class BaseRepository[M: BaseModel]:
         Raises:
             NotFoundError: If the row does not exist.
             ConflictError: If a unique value is repeated.
+            ArgumentError: If a value violates another database constraint (foreign
+                key, not null or check). The session remains usable.
         """
         logger.debug("Updating %s: id=%s", self._model_type.__name__, model.id)
         row = await self._load(model.id)
-        if row is not model:
-            for name in inspect(self._model_type).column_attrs.keys():  # noqa: SIM118
-                if name in ("id", "created_at", "updated_at"):
-                    continue
-                value = getattr(model, name)
-                if value is not None:
-                    setattr(row, name, value)
-        row.updated_at = self._clock()
         try:
             async with self._session.begin_nested():
+                if row is not model:
+                    self._copy_values(model, row)
+                row.updated_at = self._clock()
                 await self._session.flush()
-        except IntegrityError:
-            raise self._conflict() from None
+        except IntegrityError as error:
+            raise self._map_integrity_error(error) from None
         return row
 
     def _conflict(self) -> ConflictError:
         return ConflictError(
             f"The {self._model_type.__name__} already exists or repeats a unique value"
         )
+
+    def _copy_values(self, source: M, target: M) -> None:
+        for name in inspect(self._model_type).column_attrs.keys():  # noqa: SIM118
+            if name in ("id", "created_at", "updated_at"):
+                continue
+            value = getattr(source, name)
+            if value is not None:
+                setattr(target, name, value)
+
+    def _map_integrity_error(
+        self, error: IntegrityError
+    ) -> ArgumentError | ConflictError:
+        name = self._model_type.__name__
+        if self._is_unique_violation(error):
+            logger.warning("Unique violation on %s", name)
+            return self._conflict()
+        logger.warning("Integrity violation on %s", name)
+        return ArgumentError(f"The {name} has a value that violates a constraint")
 
     async def _load(self, identifier: UUID | None) -> M:
         row = (
@@ -231,6 +263,13 @@ class BaseRepository[M: BaseModel]:
         if row is None:
             raise NotFoundError(f"The {self._model_type.__name__} was not found")
         return row
+
+    @staticmethod
+    def _is_unique_violation(error: IntegrityError) -> bool:
+        original = error.orig
+        return getattr(original, "sqlstate", None) == "23505" or (
+            getattr(original, "sqlite_errorcode", None) in (1555, 2067)
+        )
 
     @staticmethod
     def _utc_now() -> datetime:

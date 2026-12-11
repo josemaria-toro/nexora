@@ -16,6 +16,7 @@ Non-Goals:
 - A private helper `_is_unique_violation(error)` inspects `error.orig`: SQLSTATE `23505` (`sqlstate`, PostgreSQL drivers) or SQLite extended codes `2067` and `1555` (`sqlite_errorcode`). Anything else is not a unique violation.
 - `insert` and `update`: unique violation -> `ConflictError`; any other violation -> `ArgumentError("The <Model> has a value that violates a database constraint")`, raised `from None`.
 - `delete` flushes inside `begin_nested()`; any integrity violation -> `ConflictError("The <Model> is in use")` `from None`.
+- `update` copies the new values inside the savepoint, because opening a savepoint flushes pending changes outside of it; a failed flush would otherwise leave the session needing a rollback.
 - `select_many` raises `ArgumentError` when `page > MAX_PAGE`; `MAX_PAGE` is a class variable (10000) that subclasses may override, which also keeps the offset far below the int64 limit.
 
 Deltas: 4 (within the limit of 10).

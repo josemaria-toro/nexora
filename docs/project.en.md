@@ -299,4 +299,7 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.oauth` sessions: server-side sessions with an opaque cookie (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), applications and their repositories.
 - `nexora.oauth` Entra ID login: identity provider client (`EntraIdClient`) and the login, callback and logout router (`OAuthEntraIDRouter`).
 
+### Fixed
+- `nexora.persistence`: `BaseRepository.delete` maps integrity errors to `ConflictError` and keeps the session usable; `insert` and `update` raise `ConflictError` only for unique violations (other integrity violations raise `ArgumentError`); `select_many` rejects pages above `MAX_PAGE` (10000).
+
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop

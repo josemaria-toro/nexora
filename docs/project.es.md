@@ -299,4 +299,7 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Sesiones de `nexora.oauth`: sesiones en el servidor con cookie opaca (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), aplicaciones y sus repositorios.
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
 
+### Fixed
+- `nexora.persistence`: `BaseRepository.delete` traduce los errores de integridad a `ConflictError` y mantiene la sesión utilizable; `insert` y `update` lanzan `ConflictError` solo ante violaciones de unicidad (otras violaciones de integridad lanzan `ArgumentError`); `select_many` rechaza páginas superiores a `MAX_PAGE` (10000).
+
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
