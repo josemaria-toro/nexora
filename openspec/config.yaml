@@ -1,0 +1,63 @@
+schema: spec-driven
+
+context: |
+  Project: nexora, a Python development framework that is a core piece of the
+  agentic development platform "agentix". It provides a set of components that
+  standardize and speed up the development of new Python-based products.
+
+  Language: all OpenSpec artifacts (proposal, design, tasks, delta specs, debt
+  documents), change names, branch names, commit messages and PR text MUST be
+  written in English, whatever the language of the conversation.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+
+  Tech stack and conventions (see .harness/guides/):
+  - Python 3.12+, hexagonal architecture (domain / application / infrastructure),
+    SOLID, fully asynchronous I/O (asyncio), one type per file.
+  - Quality gates: black, ruff, mypy (strict), import-linter, pytest (coverage >= 80%),
+    pip-audit and gitleaks. Tests run inside Docker containers.
+  - Configuration is read only through the configuration provider
+    (nexora.configuration); secrets are read with get_secret.
+  - Names exposed to the network use camelCase; database objects use snake_case.
+  - Security: deny by default, RBAC with object ownership checks, validated inputs.
+  - Specs describe observable behavior; implementation details belong in design.md.
+
+  Workflow (see .harness/guides/openspec/): explore -> design -> implement -> archive.
+  Only one open change at a time, at most 10 deltas per change, user approval is
+  required to move between phases, and no open questions may remain before
+  implementing or archiving (resolve them or move them to debt tickets).
+  Debt is never recorded in files: it is a ticket in the issue tracker (Debt form,
+  label `debt`) and its number is cited in the proposal or in design.md.
+
+rules:
+  proposal:
+    - Write in English.
+    - If the change starts from a debt ticket, cite its number (#NNN).
+    - State what is out of scope.
+  design:
+    - Write in English.
+    - Include the sections Context, Goals / Non-Goals, Decisions, Risks / Trade-offs and Open Questions.
+    - Record every unresolved doubt in Open Questions, with context and known options.
+    - When a question or delta is moved to debt, create the debt ticket and note its number in Decisions (for example, "Deferred to #123").
+    - Record the number of deltas in Decisions (limit is 10; any exception needs explicit user acceptance).
+  specs:
+    - Write in English.
+    - Use SHALL or MUST in requirements and WHEN/THEN in scenarios; every requirement has at least one scenario.
+    - Describe observable behavior, not implementation details.
+    - Each ADDED or MODIFIED requirement counts as one delta; a change MUST NOT exceed 10 deltas without the user's decision.
+  tasks:
+    - Write in English.
+    - Group tasks by area and use checkboxes (- [ ] 1.1 ...).
+    - Include unit tests, and integration or e2e tests when adapters or complete flows change.
+    - Documentation updates (docs/project.en.md and docs/project.es.md, CHANGELOG) are part of the tasks.
+
+operations:
+  apply:
+    guidance:
+      - Follow the project guides in .harness/guides/ and run the project verifications (black, ruff, mypy, lint-imports, pytest, pip-audit, gitleaks) before asking for acceptance.
+      - Run tests inside Docker containers.
+      - Do not commit without the user's approval.
+  archive:
+    guidance:
+      - Validate with `openspec validate <change-name> --strict` before archiving; never use --skip-specs or --no-validate.
+      - Close the debt tickets resolved by the change with a `Closes #NNN` footer in the archive commit.
+      - After the archive commit, ask the user to merge the branch (PR if a remote exists); never merge on your own.

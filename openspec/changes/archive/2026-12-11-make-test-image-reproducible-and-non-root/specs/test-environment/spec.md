@@ -1,0 +1,16 @@
+## ADDED Requirements
+
+### Requirement: Reproducible and unprivileged test image
+The Docker test environment SHALL install the exact dependency versions recorded in a committed constraints file, SHALL pin its base images by digest, and SHALL run the tests and quality tools as an unprivileged user.
+
+#### Scenario: Exact dependency versions
+- **WHEN** the test image is built from a given commit
+- **THEN** every installed third-party package has the version listed in `constraints.txt`
+
+#### Scenario: Pinned base images
+- **WHEN** the test image or the PostgreSQL service is built or pulled
+- **THEN** the base image is selected by digest rather than by a floating tag alone
+
+#### Scenario: Unprivileged execution
+- **WHEN** a command runs inside the tests container
+- **THEN** it runs as a non-root user that can write the project cache files

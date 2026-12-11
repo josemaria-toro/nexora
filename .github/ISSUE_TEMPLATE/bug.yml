@@ -1,0 +1,51 @@
+name: Bug
+description: Report an error detected in development
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: severity
+    attributes:
+      label: Severity
+      description: |
+        Critical: data loss, security impact or the framework is unusable, with no workaround.
+        High: a main feature is broken, or only a costly workaround exists.
+        Medium: a feature is partially broken and a reasonable workaround exists.
+        Low: minor or cosmetic defect with no functional impact.
+      options:
+        - Critical
+        - High
+        - Medium
+        - Low
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happens
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: Minimal, runnable steps. Use fictitious data and never include secrets.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: v1.2.0 or develop-abc1234
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and traces
+      description: Remove secrets and personal data before pasting.
+      render: text

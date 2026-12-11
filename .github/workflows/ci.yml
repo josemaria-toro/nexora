@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  COMPOSE: docker compose -f docker-compose.test.yml
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the test image
+        run: ${COMPOSE} build tests
+
+      - name: Check formatting (black)
+        run: ${COMPOSE} run --rm tests black --check .
+
+      - name: Lint (ruff)
+        run: ${COMPOSE} run --rm tests ruff check .
+
+      - name: Check types (mypy)
+        run: ${COMPOSE} run --rm tests mypy .
+
+      - name: Check architecture (import-linter)
+        run: ${COMPOSE} run --rm tests lint-imports
+
+      - name: Audit dependencies (pip-audit)
+        run: ${COMPOSE} run --rm tests pip-audit
+
+      - name: Unit tests with coverage (pytest)
+        run: ${COMPOSE} run --rm tests pytest
+
+      - name: Integration tests (pytest, PostgreSQL)
+        run: ${COMPOSE} run --rm tests pytest -m integration --no-cov
+
+      - name: Tear down the test environment
+        if: always()
+        run: ${COMPOSE} down -v --remove-orphans
+
+  secrets:
+    name: Secret scanning
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scan for secrets (gitleaks)
+        run: >-
+          docker run --rm -v "${GITHUB_WORKSPACE}:/repo"
+          ghcr.io/gitleaks/gitleaks:v8.30.1
+          detect --source /repo --redact --verbose

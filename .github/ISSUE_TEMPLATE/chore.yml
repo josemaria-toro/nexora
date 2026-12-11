@@ -1,0 +1,29 @@
+name: Chore
+description: Maintenance work such as dependencies, CI, refactoring or documentation
+title: "chore: "
+labels: ["chore"]
+body:
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Dependencies
+        - CI / build
+        - Refactoring
+        - Documentation
+        - Tooling
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What needs to be done and why
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      placeholder: "- [ ] ..."

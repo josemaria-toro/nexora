@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
+    environment:
+      POSTGRES_USER: nexora
+      POSTGRES_PASSWORD: test-only-password   # fictitious, valid only for this ephemeral container
+      POSTGRES_DB: nexora_test
+    tmpfs: [/var/lib/postgresql/data]         # nothing is persisted
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nexora -d nexora_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  tests:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    environment:
+      TEST_POSTGRES_URL: postgresql+asyncpg://nexora:test-only-password@postgres:5432/nexora_test
+    depends_on:
+      postgres: {condition: service_healthy}
