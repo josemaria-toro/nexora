@@ -881,3 +881,37 @@ async def test_no_credential_reaches_a_response_body_or_a_log(
     haystack = "\n".join([*bodies, *ours])
     for secret in secrets:
         assert secret not in haystack
+
+
+async def test_a_login_above_the_limit_of_pending_logins_is_answered_429(
+    database: Database,
+    cipher: Aes256GcmCipher,
+    idp: FakeIdentityProviderClient,
+    clock: FakeUtcClock,
+    seed: Seed,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    options = SessionOptions(max_pending_logins_per_address=2)
+    app = build_app(database, cipher, idp, options, clock)
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://api.test") as c:
+        await start(c, idp)
+        await start(c, idp)
+        with caplog.at_level(logging.WARNING):
+            response = await c.get(
+                "/api/v1/oauth/login",
+                params={"clientId": "client-1", "redirectUrl": HOME},
+            )
+
+    assert response.status_code == 429
+    assert response.json() == {"errorCode": "TOO_MANY_LOGINS"}
+    assert response.headers["retry-after"] == str(
+        int(options.login_timeout.total_seconds())
+    )
+    assert response.headers["cache-control"] == "no-store"
+    assert "set-cookie" not in response.headers
+    assert len(await sessions_of(database)) == 2
+    assert len(idp.requests) == 2
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert any("limit reached" in message for message in warnings)
+    assert all(idp.requests[0][0] not in message for message in warnings)

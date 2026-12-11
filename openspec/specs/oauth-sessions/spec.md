@@ -30,7 +30,7 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 - **THEN** it returns false, and true only for the exact origin of that application
 
 ### Requirement: Login start without storing secrets
-`SessionService.start_login` SHALL create a `PENDING` session for an application, redirect URL and client IP, expiring after `login_timeout`, returning a `LoginStart` with the random state, nonce, PKCE verifier and browser binding. The database MUST keep only the SHA-256 of the state, nonce and binding and the encrypted verifier, all excluded from the `repr` of `LoginStart`. `binding_matches` SHALL compare in constant time.
+`SessionService.start_login` SHALL create a `PENDING` session expiring after `login_timeout` and return a `LoginStart` with the random state, nonce, PKCE verifier and browser binding. The database MUST keep only the SHA-256 of the state, nonce and binding and the encrypted verifier, none in the `repr`. `binding_matches` SHALL compare in constant time. It SHALL raise `RateLimitError` when the IP has `max_pending_logins_per_address` unexpired pending sessions.
 
 #### Scenario: Pending session created
 - **WHEN** `start_login` is called
@@ -55,6 +55,14 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 #### Scenario: Representation hides secrets
 - **WHEN** a `LoginStart` is converted with `repr`
 - **THEN** it contains neither the state, the nonce, the code verifier nor the binding
+
+#### Scenario: Limit of pending logins per address
+- **WHEN** an address has as many unexpired pending sessions as the limit and `start_login` is called for it
+- **THEN** `RateLimitError` is raised, no session is created, a WARNING without state, nonce, verifier or binding is logged, and another address is not affected
+
+#### Scenario: The limit frees up
+- **WHEN** a pending login of the address is activated or `login_timeout` passes
+- **THEN** `start_login` succeeds again for that address
 
 ### Requirement: Session activation and authentication by cookie
 `SessionService.activate` SHALL turn a pending session into an `ACTIVE` one, clear its login data and return a new opaque cookie value of which only the SHA-256 is stored. `authenticate` SHALL return the session only when it is `ACTIVE` and not expired, otherwise `None`. `touch` SHALL extend the idle expiration, at most once per `activity_interval`.
@@ -118,7 +126,7 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 - **THEN** it returns the number of the first four kinds and only the valid sessions remain
 
 ### Requirement: Session options
-`SessionOptions` SHALL provide defaults (idle 30 minutes, absolute 8 hours, login 10 minutes, refresh window 5 minutes, activity interval 60 seconds, cookie `__Host-session`, secure, `lax`) and MUST raise `ConfigurationError` for invalid values, including an `activity_interval` above half of `idle_timeout`. `from_configuration` SHALL read the keys `oauth:session:*`, keeping the default of missing keys.
+`SessionOptions` SHALL provide defaults (idle 30 minutes, absolute 8 hours, login 10 minutes, refresh window 5 minutes, activity interval 60 seconds, 30 pending logins per address, cookie `__Host-session`, secure, `lax`) and MUST raise `ConfigurationError` for invalid values, including an `activity_interval` above half of `idle_timeout` and a limit below 1. `from_configuration` SHALL read the keys `oauth:session:*` (the limit in `maxPendingLoginsPerAddress`), keeping the default of missing keys.
 
 #### Scenario: Invalid durations
 - **WHEN** `SessionOptions` is built with `idle_timeout` longer than `absolute_timeout`, or any duration that is zero or negative
@@ -139,6 +147,10 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 #### Scenario: Invalid cookie settings
 - **WHEN** the cookie name is empty or the SameSite is not `lax` or `strict`
 - **THEN** `ConfigurationError` is raised
+
+#### Scenario: Limit of pending logins
+- **WHEN** `SessionOptions` is built without the limit, with a limit below 1, or `from_configuration` reads `maxPendingLoginsPerAddress`
+- **THEN** the default is 30, `ConfigurationError` is raised for a limit below 1, and the configured value is used
 
 ### Requirement: Periodic session cleanup
 `SessionCleanup`, used as an async context manager, SHALL run a pass on entering and then one every `SessionCleanupOptions.interval` until it exits, each deleting expired and invalidated sessions. A failing pass MUST be logged by error type without stopping the process, and `run_once` SHALL return the number deleted and let errors propagate.
@@ -274,3 +286,10 @@ When the access token expires within the refresh window and a refresh token exis
 #### Scenario: Rejected session at WARNING
 - **WHEN** a request carries an unknown cookie, or the session belongs to a disabled application, or its refresh token is rejected
 - **THEN** a WARNING is logged without the cookie value
+
+### Requirement: Pending login count by address
+`SessionsRepository.count_pending_by_address(ip_address, now)` SHALL return the number of `PENDING` sessions of that IP whose idle and absolute expirations are after `now`.
+
+#### Scenario: Only live pending logins of the address count
+- **WHEN** an address has pending sessions, an expired pending one, an active one, and another address has a pending one
+- **THEN** the count of the address includes only its unexpired pending sessions

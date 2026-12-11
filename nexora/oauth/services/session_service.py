@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from nexora.cryptography import BaseCipher
+from nexora.errors import RateLimitError
 from nexora.oauth.models.session_model import SessionModel
 from nexora.oauth.options.session_options import SessionOptions
 from nexora.oauth.repositories.sessions_repository import SessionsRepository
@@ -230,8 +231,26 @@ class SessionService:
         Returns:
             The pending session and the state, nonce, code verifier and browser
             binding, which are given only here.
+
+        Raises:
+            RateLimitError: If the address already has as many logins in progress
+                as ``max_pending_logins_per_address`` allows. The check and the
+                insert are not atomic, so concurrent requests can exceed the limit
+                by a few.
         """
         now = self._clock()
+        pending = await self._sessions.count_pending_by_address(ip_address, now)
+        limit = self._options.max_pending_logins_per_address
+        if pending >= limit:
+            logger.warning(
+                "Pending logins limit reached: application_id=%s client=%r "
+                "pending=%s limit=%s",
+                application_id,
+                ip_address,
+                pending,
+                limit,
+            )
+            raise RateLimitError("Too many logins in progress for the address")
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
