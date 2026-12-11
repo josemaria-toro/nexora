@@ -43,6 +43,7 @@ def pending(**values: object) -> dict[str, object]:
         "state_hash": "s",
         "nonce_hash": "n",
         "code_verifier_encrypted": "v",
+        "browser_binding_hash": "b",
         **values,
     }
 
@@ -147,7 +148,13 @@ async def test_a_pending_session_with_its_login_data_is_accepted(
 
 
 @pytest.mark.parametrize(
-    "missing", ["state_hash", "nonce_hash", "code_verifier_encrypted"]
+    "missing",
+    [
+        "state_hash",
+        "nonce_hash",
+        "code_verifier_encrypted",
+        "browser_binding_hash",
+    ],
 )
 async def test_a_pending_session_without_login_data_is_rejected(
     missing: str, applications: ApplicationsRepository, sessions: SessionsRepository

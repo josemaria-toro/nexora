@@ -35,6 +35,7 @@ from tests.oauth.fake_identity_provider_client import (
 
 HOME = "https://app.example.com/home"
 COOKIE = "__Host-session"
+BINDING = "login-binding"
 ROUTER_UNIT_OF_WORK = "nexora.oauth.routers.oauth_entra_id_router.UnitOfWork"
 
 
@@ -255,6 +256,30 @@ async def test_the_login_is_rolled_back_when_it_fails(
     assert await sessions_of(database) == []
 
 
+async def test_the_login_sets_a_short_lived_cookie_bound_to_the_callback_path(
+    http: httpx.AsyncClient,
+    idp: FakeIdentityProviderClient,
+    database: Database,
+    options: SessionOptions,
+) -> None:
+    response = await http.get(
+        "/api/v1/oauth/login", params={"clientId": "client-1", "redirectUrl": HOME}
+    )
+
+    cookie = response.headers["set-cookie"].lower()
+    assert cookie.startswith(f"{BINDING}=")
+    for attribute in ("httponly", "secure", "samesite=lax"):
+        assert attribute in cookie
+    assert "path=/api/v1/oauth/callback" in cookie
+    assert f"max-age={int(options.login_timeout.total_seconds())}" in cookie
+    assert "domain" not in cookie
+    (stored,) = await sessions_of(database)
+    value = response.cookies[BINDING]
+    assert stored.browser_binding_hash is not None
+    assert value != stored.browser_binding_hash
+    assert value not in response.headers["location"]
+
+
 # --- client address ------------------------------------------------------
 
 
@@ -408,6 +433,66 @@ async def test_a_state_can_be_used_only_once(
     assert len(idp.exchanges) == 1
 
 
+async def test_a_callback_from_another_browser_is_rejected(
+    http: httpx.AsyncClient,
+    idp: FakeIdentityProviderClient,
+    database: Database,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    state = await start(http, idp)
+    http.cookies.clear()
+
+    with caplog.at_level(logging.WARNING):
+        response = await finish(http, state)
+
+    assert response.status_code == 400
+    assert response.json() == {"errorCode": "INVALID_STATE"}
+    assert "set-cookie" in response.headers
+    assert "max-age=0" in response.headers["set-cookie"].lower()
+    assert idp.exchanges == []
+    assert "Login binding missing" in caplog.text
+    (session,) = await sessions_of(database)
+    assert session.status == SessionStatus.PENDING
+
+
+async def test_a_callback_with_the_binding_of_another_login_is_rejected(
+    http: httpx.AsyncClient,
+    idp: FakeIdentityProviderClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    victim_state = await start(http, idp)
+    http.cookies.clear()
+    await start(http, idp)
+    attacker_cookie = http.cookies.get(BINDING)
+    http.cookies.clear()
+    assert attacker_cookie is not None
+    http.cookies.set(BINDING, attacker_cookie, path="/api/v1/oauth/callback")
+
+    with caplog.at_level(logging.WARNING):
+        response = await finish(http, victim_state)
+
+    assert response.status_code == 400
+    assert response.json() == {"errorCode": "INVALID_STATE"}
+    assert idp.exchanges == []
+    assert "Login binding mismatch" in caplog.text
+    assert attacker_cookie not in caplog.text
+
+
+async def test_the_binding_cookie_is_deleted_after_the_callback(
+    http: httpx.AsyncClient, idp: FakeIdentityProviderClient
+) -> None:
+    state = await start(http, idp)
+
+    response = await finish(http, state)
+
+    cookies = response.headers.get_list("set-cookie")
+    deleted = [c.lower() for c in cookies if c.lower().startswith(f"{BINDING}=")]
+    assert len(deleted) == 1
+    assert "max-age=0" in deleted[0]
+    assert "path=/api/v1/oauth/callback" in deleted[0]
+    assert BINDING not in http.cookies
+
+
 @pytest.mark.parametrize("state", [None, "", "unknown"])
 async def test_an_unknown_state_is_rejected_without_calling_the_provider(
     http: httpx.AsyncClient, idp: FakeIdentityProviderClient, state: str | None
@@ -466,7 +551,7 @@ async def test_a_failed_callback_redirects_to_the_error_url_and_invalidates_the_
         "https://app.example.com/error"
     )
     assert parse_qs(location.query) == {"success": ["false"], "errorCode": [expected]}
-    assert "set-cookie" not in response.headers
+    assert COOKIE not in response.cookies
     (session,) = await sessions_of(database)
     assert session.status == SessionStatus.INVALIDATED
     assert (await finish(http, state)).json() == {"errorCode": "INVALID_STATE"}
@@ -497,7 +582,7 @@ async def test_a_nonce_that_does_not_match_invalidates_the_login(
     response = await finish(http, state)
 
     assert error_code(response) == "INVALID_TOKEN"
-    assert "set-cookie" not in response.headers
+    assert COOKIE not in response.cookies
     (session,) = await sessions_of(database)
     assert session.status == SessionStatus.INVALIDATED
 
@@ -514,7 +599,7 @@ async def test_a_login_that_disappears_during_the_exchange_fails(
     response = await finish(http, state)
 
     assert error_code(response) == "TOKEN_EXCHANGE_FAILED"
-    assert "set-cookie" not in response.headers
+    assert COOKIE not in response.cookies
 
 
 async def test_a_failure_before_the_login_is_found_is_an_internal_error(

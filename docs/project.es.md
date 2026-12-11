@@ -299,4 +299,7 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Sesiones de `nexora.oauth`: sesiones en el servidor con cookie opaca (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), aplicaciones y sus repositorios.
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
 
+### Fixed
+- Inicio de sesión de `nexora.oauth`: el login pendiente queda ligado al navegador que lo inició mediante una cookie `HttpOnly` de corta duración limitada a la ruta del callback; el callback rechaza con `INVALID_STATE` una petición que no lleva el valor correspondiente.
+
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop

@@ -66,6 +66,42 @@ async def test_a_login_creates_a_pending_session_that_keeps_no_plain_credentials
     assert service.nonce_matches(stored, "another") is False
 
 
+async def test_the_browser_binding_is_kept_only_as_a_hash(
+    service: SessionService, owner: ApplicationModel
+) -> None:
+    login = await start(service, owner)
+
+    stored = login.session
+    assert login.browser_binding not in vars(stored).values()
+    assert stored.browser_binding_hash != login.browser_binding
+    assert login.browser_binding not in repr(login)
+    assert service.binding_matches(stored, login.browser_binding) is True
+
+
+@pytest.mark.parametrize("binding", [None, "", "another-binding"])
+async def test_a_missing_or_different_browser_binding_does_not_match(
+    service: SessionService,
+    owner: ApplicationModel,
+    caplog: pytest.LogCaptureFixture,
+    binding: str | None,
+) -> None:
+    login = await start(service, owner)
+
+    with caplog.at_level(logging.WARNING):
+        assert service.binding_matches(login.session, binding) is False
+
+    assert "Login binding" in caplog.text
+    assert login.browser_binding not in caplog.text
+
+
+async def test_activating_clears_the_browser_binding(
+    service: SessionService, owner: ApplicationModel
+) -> None:
+    session, _ = await activate(service, owner)
+
+    assert session.browser_binding_hash is None
+
+
 async def test_the_credentials_of_each_login_are_different(
     service: SessionService, owner: ApplicationModel
 ) -> None:
@@ -74,6 +110,7 @@ async def test_the_credentials_of_each_login_are_different(
 
     assert first.state != second.state
     assert first.nonce != second.nonce
+    assert first.browser_binding != second.browser_binding
     assert first.code_verifier != second.code_verifier
     assert len(first.code_verifier) >= 43
 

@@ -59,6 +59,7 @@ async def test_activate_writes_the_user_and_clears_the_login_data(
     assert waiting.user_name is None
     assert waiting.state_hash is None
     assert waiting.nonce_hash is None
+    assert waiting.browser_binding_hash is None
     assert waiting.code_verifier_encrypted is None
     assert waiting.updated_at == clock()
     assert waiting.created_at < waiting.updated_at

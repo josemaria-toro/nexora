@@ -26,6 +26,7 @@ from nexora.persistence import Database, UnitOfWork
 logger = logging.getLogger(__name__)
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+_BINDING_COOKIE = "login-binding"
 
 
 class OAuthEntraIDRouter(APIRouter):
@@ -33,8 +34,11 @@ class OAuthEntraIDRouter(APIRouter):
 
     It exposes ``GET {prefix}/login``, ``GET {prefix}/callback`` and
     ``POST {prefix}/logout``. Each step uses its own short unit of work, and none is
-    open while the identity provider is called. The router never exposes tokens,
-    codes, states, nonces, cookie values or secrets in an answer or a log record.
+    open while the identity provider is called. The login is bound to the browser that
+    started it: ``/login`` sets a short-lived cookie scoped to the callback path and
+    ``/callback`` rejects the request when it does not carry the matching value. The
+    router never exposes tokens, codes, states, nonces, cookie values or secrets in
+    an answer or a log record.
 
     Args:
         database: The database of the applications and the sessions.
@@ -61,6 +65,7 @@ class OAuthEntraIDRouter(APIRouter):
         self._client = client
         self._session_options = session_options
         self._clock = clock
+        self._callback_path = f"{self._options.prefix}/callback"
         self.add_api_route("/login", self._login, methods=["GET"], response_model=None)
         self.add_api_route(
             "/callback", self._callback, methods=["GET"], response_model=None
@@ -98,13 +103,41 @@ class OAuthEntraIDRouter(APIRouter):
                 )
         except Exception as error:
             return self._internal_error("login", error)
-        return self._finish(RedirectResponse(url, status_code=302))
+        response = RedirectResponse(url, status_code=302)
+        response.set_cookie(
+            _BINDING_COOKIE,
+            start.browser_binding,
+            max_age=int(self._session_options.login_timeout.total_seconds()),
+            path=self._callback_path,
+            secure=self._session_options.cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+        return self._finish(response)
 
     async def _callback(
         self,
+        request: Request,
         code: str | None = Query(default=None),
         state: str | None = Query(default=None),
         error: str | None = Query(default=None),
+    ) -> Response:
+        response = await self._complete_login(request, code, state, error)
+        response.delete_cookie(
+            _BINDING_COOKIE,
+            path=self._callback_path,
+            secure=self._session_options.cookie_secure,
+            httponly=True,
+            samesite="lax",
+        )
+        return response
+
+    async def _complete_login(
+        self,
+        request: Request,
+        code: str | None,
+        state: str | None,
+        error: str | None,
     ) -> Response:
         if not state:
             return self._bad_request(OAuthErrorCode.INVALID_STATE)
@@ -113,6 +146,10 @@ class OAuthEntraIDRouter(APIRouter):
                 applications, _, service = self._parts(unit)
                 pending = await service.find_pending(state)
                 if pending is None:
+                    return self._bad_request(OAuthErrorCode.INVALID_STATE)
+                if not service.binding_matches(
+                    pending, request.cookies.get(_BINDING_COOKIE)
+                ):
                     return self._bad_request(OAuthErrorCode.INVALID_STATE)
                 application = await applications.select(pending.application_id)
                 verifier = service.code_verifier(pending)
