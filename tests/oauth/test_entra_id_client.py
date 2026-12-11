@@ -128,7 +128,7 @@ async def test_a_successful_exchange_gives_tokens_user_and_nonce(
     assert str(request.url) == f"{AUTHORITY}/{TENANT}/oauth2/v2.0/token"
 
 
-async def test_the_subject_falls_back_to_sub_and_the_email_to_the_user_name(
+async def test_the_subject_falls_back_to_sub_and_the_user_name_is_not_an_email(
     entra_client: Setup,
 ) -> None:
     client, entra, _ = entra_client
@@ -144,7 +144,7 @@ async def test_the_subject_falls_back_to_sub_and_the_email_to_the_user_name(
     result = await client.exchange_code(entra_application(), "code", VERIFIER)
 
     assert result.user.subject == "user-sub"
-    assert result.user.email == "ada@corp.test"
+    assert result.user.email is None
     assert result.user.name is None
     assert result.tokens.refresh_token is None
 
@@ -207,6 +207,9 @@ async def test_a_network_failure_is_an_identity_provider_error(
         {"expires_in": 60, "id_token": "x"},
         {"access_token": "a", "expires_in": "soon", "id_token": "x"},
         {"access_token": "a", "expires_in": 0, "id_token": "x"},
+        {"access_token": "a", "expires_in": 86401, "id_token": "x"},
+        {"access_token": "a", "expires_in": 10**300, "id_token": "x"},
+        {"access_token": "a", "expires_in": 1e300, "id_token": "x"},
         {"access_token": "a", "expires_in": 60},
     ],
 )
@@ -522,3 +525,8 @@ async def test_no_credential_reaches_the_errors_the_logs_or_the_representations(
     for secret in secrets:
         for text in texts:
             assert secret not in text
+
+
+def test_an_infinite_lifetime_is_an_identity_provider_error() -> None:
+    with pytest.raises(IdentityProviderError):
+        EntraIdClient._tokens({"access_token": "a", "expires_in": float("inf")}, None)

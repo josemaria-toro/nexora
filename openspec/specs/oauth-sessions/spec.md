@@ -118,11 +118,15 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 - **THEN** it returns the number of the first four kinds and only the valid sessions remain
 
 ### Requirement: Session options
-`SessionOptions` SHALL provide defaults (idle 30 minutes, absolute 8 hours, login 10 minutes, refresh window 5 minutes, activity interval 60 seconds, cookie `__Host-session`, secure, `lax`) and MUST raise `ConfigurationError` for invalid values. `from_configuration` SHALL read the keys `oauth:session:*`, keeping the default of missing keys.
+`SessionOptions` SHALL provide defaults (idle 30 minutes, absolute 8 hours, login 10 minutes, refresh window 5 minutes, activity interval 60 seconds, cookie `__Host-session`, secure, `lax`) and MUST raise `ConfigurationError` for invalid values, including an `activity_interval` above half of `idle_timeout`. `from_configuration` SHALL read the keys `oauth:session:*`, keeping the default of missing keys.
 
 #### Scenario: Invalid durations
 - **WHEN** `SessionOptions` is built with `idle_timeout` longer than `absolute_timeout`, or any duration that is zero or negative
 - **THEN** `ConfigurationError` is raised
+
+#### Scenario: Activity interval too long
+- **WHEN** `activity_interval` is longer than half of `idle_timeout`, such as the default 60 s with an idle timeout of 30 s
+- **THEN** `ConfigurationError` is raised, and an interval of exactly half is accepted
 
 #### Scenario: Partial configuration
 - **WHEN** `from_configuration` finds `oauth:session:idleTimeoutSeconds`, `cookieName`, `cookieSecure` and `cookieSameSite` (for example `Strict`)
@@ -172,7 +176,7 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 - **THEN** no task remains, no more passes run and no error is raised
 
 ### Requirement: Session middleware protects requests
-`OAuthSessionMiddleware` SHALL answer `401` with `{"errorCode": "UNAUTHENTICATED"}` and `Cache-Control: no-store` to every HTTP request outside the exempt paths that lacks a cookie of an authenticated session of an enabled application. An authenticated request SHALL reach the app with a `UserSession`, which `UserSession.of(request)` returns or else raises `AuthenticationError`.
+`OAuthSessionMiddleware` SHALL answer `401` with `{"errorCode": "UNAUTHENTICATED"}` and `Cache-Control: no-store` to every HTTP request outside the exempt paths that lacks a cookie of an authenticated session of an enabled application. An authenticated request SHALL reach the app with a `UserSession` that carries `access_token_expires_at`, which `UserSession.of(request)` returns or else raises `AuthenticationError`.
 
 #### Scenario: Missing cookie
 - **WHEN** a request to a protected path has no session cookie
@@ -189,6 +193,10 @@ The system SHALL persist applications (`ApplicationModel`), their allowed origin
 #### Scenario: Authenticated request
 - **WHEN** the cookie authenticates
 - **THEN** the app receives a `UserSession` with the session id, application id, subject, name, email and access token, and its `repr` omits the access token
+
+#### Scenario: Expired access token that cannot be refreshed
+- **WHEN** a session has no refresh token, or its refresh failed, and its access token has expired
+- **THEN** the request is authenticated and `UserSession.access_token_expires_at` is the stored expiration, in the past, so the application can detect it; after a refresh it is the new expiration
 
 #### Scenario: Unexpected failure
 - **WHEN** authentication raises an unexpected error such as a database failure
@@ -255,3 +263,14 @@ When the access token expires within the refresh window and a refresh token exis
 #### Scenario: Refreshed meanwhile
 - **WHEN** another request refreshed the tokens between the check and the lock
 - **THEN** `refresh` is not called again
+
+### Requirement: Session security events are logged
+`SessionService` SHALL log at INFO the activation of a session (session id and subject) and the closing of the sessions of a user (application id, subject and count), and the middleware SHALL log at WARNING a request rejected for an invalid, expired or invalidated cookie, a session of a disabled application and a refresh token rejected by the provider, and trace each authentication at DEBUG. No record MAY contain cookies, tokens or secrets.
+
+#### Scenario: Activation at INFO
+- **WHEN** a login completes
+- **THEN** an INFO record "Session activated" carries the session id and subject and no cookie or token
+
+#### Scenario: Rejected session at WARNING
+- **WHEN** a request carries an unknown cookie, or the session belongs to a disabled application, or its refresh token is rejected
+- **THEN** a WARNING is logged without the cookie value

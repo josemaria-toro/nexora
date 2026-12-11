@@ -79,7 +79,9 @@ class OAuthSessionMiddleware:
         if kind not in ("http", "websocket") or self._exempt(scope):
             await self._app(scope, receive, send)
             return
+        logger.debug("Authenticating a %s request", kind)
         if kind == "websocket":
+            logger.warning("WebSocket rejected: it has no session")
             await receive()
             await send({"type": "websocket.close", "code": _WEBSOCKET_POLICY_VIOLATION})
             return
@@ -92,6 +94,11 @@ class OAuthSessionMiddleware:
             await answer(scope, receive, send)
             return
         if user is None or rejected:
+            if value is not None:
+                logger.warning(
+                    "Request rejected: the session cookie is not valid or the "
+                    "session was invalidated"
+                )
             answer = self._answer(
                 401, OAuthErrorCode.UNAUTHENTICATED, expire=value is not None
             )
@@ -111,17 +118,25 @@ class OAuthSessionMiddleware:
                 return None, False
             application = await applications.select(session.application_id)
             if not application.is_enabled:
+                logger.warning(
+                    "Session rejected: application %s is disabled: id=%s",
+                    application.id,
+                    session.id,
+                )
                 return None, False
             await service.touch(session)
             refresh = service.needs_refresh(session) and (
                 service.refresh_token(session) is not None
             )
             token = service.access_token(session)
+            expires_at = service.access_token_expires_at(session)
         refreshed: str | None = None
         if refresh:
-            refreshed, rejected = await self._refresh(session, application)
+            refreshed, renewed_at, rejected = await self._refresh(session, application)
             if rejected:
                 return None, True
+            if refreshed is not None:
+                expires_at = renewed_at
         if token is None or session.subject is None:  # pragma: no cover
             # The constraint ``active_has_user_data`` rules this out; it is for typing.
             return None, False
@@ -133,39 +148,53 @@ class OAuthSessionMiddleware:
                 session.user_name,
                 session.user_email,
                 refreshed or token,
+                expires_at,
             ),
             False,
         )
 
     async def _refresh(
         self, session: SessionModel, application: ApplicationModel
-    ) -> tuple[str | None, bool]:
-        """Refresh a session: the new access token, and whether it was rejected."""
+    ) -> tuple[str | None, datetime | None, bool]:
+        """Refresh a session.
+
+        Returns:
+            The new access token, when it was refreshed, its expiration, and whether
+            the provider rejected the refresh.
+        """
         try:
             async with UnitOfWork(self._database) as unit:
                 _, service = self._parts(unit)
                 locked = await service.lock_for_refresh(session)
                 if locked is None or not service.needs_refresh(locked):
-                    return None, False
+                    return None, None, False
                 token = service.refresh_token(locked)
                 if token is None:  # pragma: no cover
                     # Checked before the lock and a refresh never clears the token.
-                    return None, False
+                    return None, None, False
                 try:
                     tokens = await self._client.refresh(application, token)
                 except AuthenticationError:
+                    logger.warning(
+                        "Session invalidated: the refresh token was rejected: id=%s",
+                        locked.id,
+                    )
                     await service.invalidate(locked)
-                    return None, True
+                    return None, None, True
                 await service.store_tokens(
                     locked,
                     access_token=tokens.access_token,
                     refresh_token=tokens.refresh_token,
                     access_token_lifetime=tokens.lifetime,
                 )
-                return tokens.access_token, False
+                return (
+                    tokens.access_token,
+                    service.access_token_expires_at(locked),
+                    False,
+                )
         except Exception as failure:
             logger.warning("Session refresh failed: %s", type(failure).__name__)
-            return None, False
+            return None, None, False
 
     def _parts(self, unit: UnitOfWork) -> tuple[ApplicationsRepository, SessionService]:
         session = unit.session

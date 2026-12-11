@@ -64,8 +64,8 @@ Provide login through Microsoft Entra ID with the authorization code flow and PK
 - **THEN** `AuthenticationError` is raised
 
 #### Scenario: Subject and email fallbacks
-- **WHEN** the identity token has no `oid` and no `email`
-- **THEN** the subject is `sub` and the email is `preferred_username`, with a missing refresh token left empty
+- **WHEN** the identity token has no `oid` and no `email` but has a `preferred_username`
+- **THEN** the subject is `sub` and the email is empty, because `preferred_username` is never used as an email, with a missing refresh token left empty
 
 #### Scenario: Invalid token claims
 - **WHEN** the identity token has a wrong issuer, an expired time beyond `clock_skew`, no `iat`, no `tid` or another one, no `kid`, a bad signature, is malformed or has no `oid` and no `sub`
@@ -74,6 +74,10 @@ Provide login through Microsoft Entra ID with the authorization code flow and PK
 #### Scenario: Unexpected provider response
 - **WHEN** the body is not a JSON object, has no identity token, no access token, or an `expires_in` that is missing, not a number or not positive
 - **THEN** `IdentityProviderError` is raised
+
+#### Scenario: Token lifetime out of range
+- **WHEN** `expires_in` is above 24 hours, a huge integer such as `1e300` or infinite, in a code exchange or a refresh
+- **THEN** `IdentityProviderError` is raised with the fixed message, not an unexpected error
 
 ### Requirement: Signing key cache
 `EntraIdClient` SHALL fetch the tenant signing keys from `{authority}/{tenant}/discovery/v2.0/keys`, cache them for `keys_cache_ttl`, and refetch them when a token names an unknown `kid` at most once per `MIN_REFETCH_INTERVAL` (30 seconds) per tenant. An unknown key after that SHALL raise `AuthenticationError`, and a key fetch that fails or returns an unexpected body SHALL raise `IdentityProviderError`. A cache failure MUST NOT fail the validation.
@@ -207,7 +211,7 @@ Provide login through Microsoft Entra ID with the authorization code flow and PK
 - **THEN** the cookie is `HttpOnly`, path `/`, without `Domain`, with name, `Secure` and `SameSite` from `SessionOptions` and `Max-Age` equal to the absolute timeout
 
 ### Requirement: Callback failures
-When a pending session is found but the login cannot complete, the callback SHALL invalidate it and redirect (`302`) to the application `error_url` with `success=false` and an `errorCode`, setting no cookie. The `errorCode` is `ACCESS_DENIED` when the provider sent `error`, `INVALID_TOKEN` for a missing or different nonce and otherwise `TOKEN_EXCHANGE_FAILED`, `IDP_UNAVAILABLE` or `INTERNAL_ERROR`. The trusted `error_url` is not origin-checked.
+When a pending session is found but the login cannot complete, the callback SHALL invalidate it and redirect (`302`) to the application `error_url` with `success=false` and an `errorCode`, setting no cookie. The `errorCode` is `INVALID_CLIENT` for a disabled application, `ACCESS_DENIED` when the provider sent `error`, `INVALID_TOKEN` for a missing or different nonce and otherwise `TOKEN_EXCHANGE_FAILED`, `IDP_UNAVAILABLE` or `INTERNAL_ERROR`. The trusted `error_url` is not origin-checked.
 
 #### Scenario: User denies access
 - **WHEN** the callback carries `error=access_denied` with a valid state (the `error_url` is assumed correct and its origin is not checked)
@@ -236,6 +240,10 @@ When a pending session is found but the login cannot complete, the callback SHAL
 #### Scenario: Login disappears during exchange
 - **WHEN** the pending session is no longer found after the code exchange
 - **THEN** it redirects with `errorCode=TOKEN_EXCHANGE_FAILED`
+
+#### Scenario: Application disabled during the login
+- **WHEN** the application is disabled after the login started and the callback arrives with a valid state
+- **THEN** the login is invalidated, the answer redirects to the error URL with `errorCode=INVALID_CLIENT`, no cookie is set and the provider is not called
 
 ### Requirement: Logout and response hygiene
 `POST {prefix}/logout` SHALL delete every session of the user of the cookie in that application when the cookie authenticates, answer `204` and delete the cookie, also when the cookie is missing or invalid; an unexpected failure SHALL answer `500` with `INTERNAL_ERROR`. Every answer of the router MUST carry `Cache-Control: no-store`, and no answer or log record MAY contain tokens, codes, states, nonces, cookie values or secrets.
@@ -267,3 +275,21 @@ When a pending session is found but the login cannot complete, the callback SHAL
 #### Scenario: No caching
 - **WHEN** any route answers
 - **THEN** the header `Cache-Control: no-store` is present
+
+### Requirement: The email is informational
+`EntraIdClient` SHALL take the email of the user only from the `email` claim of the identity token, never from `preferred_username`. The email is not verified by the provider: it is informational, and `UserSession.email` MUST NOT be used to link accounts or to authorize; the subject is the stable identifier.
+
+#### Scenario: Only the email claim
+- **WHEN** the identity token has `email` and `preferred_username`, or only the second
+- **THEN** the email is the `email` claim, or empty when there is none
+
+### Requirement: Login security events are logged
+The router SHALL log at WARNING each rejected login or callback (`INVALID_CLIENT`, `INVALID_REDIRECT_URL`, `INVALID_STATE`, `INVALID_TOKEN`, `ACCESS_DENIED`, `TOKEN_EXCHANGE_FAILED`, `IDP_UNAVAILABLE`) with the error code, the application id when known and the client address, and at INFO each logout with the session id, application id and subject. It MUST NOT log state, code, nonce, cookies, tokens or request values, and SHALL trace each handler entry at DEBUG.
+
+#### Scenario: Rejections are warnings
+- **WHEN** a login with an unknown client, a callback with an unknown state or a nonce mismatch is rejected
+- **THEN** a WARNING with the error code and the client address is logged and it contains no state, nonce, client id or redirect URL
+
+#### Scenario: Logout is traced
+- **WHEN** a user logs out
+- **THEN** an INFO record carries the session id, application id and subject and no cookie value

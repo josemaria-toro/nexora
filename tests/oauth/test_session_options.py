@@ -43,6 +43,28 @@ def test_the_idle_timeout_cannot_be_longer_than_the_absolute_one() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("idle", "interval"),
+    [(30, 60), (30, 30), (60, 31), (60, 60)],
+)
+def test_the_activity_interval_cannot_exceed_half_the_idle_timeout(
+    idle: int, interval: int
+) -> None:
+    with pytest.raises(ConfigurationError):
+        SessionOptions(
+            idle_timeout=timedelta(seconds=idle),
+            activity_interval=timedelta(seconds=interval),
+        )
+
+
+def test_an_activity_interval_of_half_the_idle_timeout_is_accepted() -> None:
+    options = SessionOptions(
+        idle_timeout=timedelta(seconds=60), activity_interval=timedelta(seconds=30)
+    )
+
+    assert options.activity_interval == timedelta(seconds=30)
+
+
 def test_the_cookie_must_have_a_name_and_a_valid_same_site() -> None:
     with pytest.raises(ConfigurationError):
         SessionOptions(cookie_name="")

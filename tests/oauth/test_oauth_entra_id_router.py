@@ -587,6 +587,32 @@ async def test_a_nonce_that_does_not_match_invalidates_the_login(
     assert session.status == SessionStatus.INVALIDATED
 
 
+async def test_an_application_disabled_during_the_login_is_not_logged_in(
+    http: httpx.AsyncClient,
+    idp: FakeIdentityProviderClient,
+    database: Database,
+    seed: Seed,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    state = await start(http, idp)
+    async with UnitOfWork(database) as unit:
+        applications = ApplicationsRepository(unit.session)
+        disabled = await applications.select(seed.application_id)
+        disabled.is_enabled = False
+        await applications.update(disabled)
+
+    with caplog.at_level(logging.WARNING):
+        response = await finish(http, state)
+
+    assert response.status_code == 302
+    assert error_code(response) == "INVALID_CLIENT"
+    assert COOKIE not in response.cookies
+    assert idp.exchanges == []
+    (session,) = await sessions_of(database)
+    assert session.status == SessionStatus.INVALIDATED
+    assert "code=INVALID_CLIENT" in caplog.text
+
+
 async def test_a_login_that_disappears_during_the_exchange_fails(
     http: httpx.AsyncClient,
     idp: FakeIdentityProviderClient,
@@ -657,6 +683,57 @@ async def test_a_failure_while_invalidating_does_not_hide_the_redirect(
 
     assert error_code(response) == "TOKEN_EXCHANGE_FAILED"
     assert "cannot open" not in caplog.text
+
+
+# --- security events -----------------------------------------------------
+
+
+async def test_the_rejections_are_logged_as_warnings_without_secrets(
+    http: httpx.AsyncClient,
+    idp: FakeIdentityProviderClient,
+    seed: Seed,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG)
+    await http.get("/api/v1/oauth/login", params={"clientId": "nobody"})
+    await http.get(
+        "/api/v1/oauth/login",
+        params={"clientId": "client-1", "redirectUrl": "https://evil.example.com/x"},
+    )
+    await http.get("/api/v1/oauth/callback", params={"state": "guessed-state"})
+    state = await start(http, idp)
+    idp.nonce_override = "another-nonce"
+    await finish(http, state)
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 4
+    assert "code=INVALID_CLIENT" in warnings[0]
+    assert f"code=INVALID_REDIRECT_URL application_id={seed.application_id}" in (
+        warnings[1]
+    )
+    assert "code=INVALID_STATE" in warnings[2]
+    assert "code=INVALID_TOKEN" in warnings[3]
+    assert all("client=" in warning for warning in warnings)
+    text = "\n".join(warnings)
+    for secret in ("guessed-state", "another-nonce", state, "evil.example.com"):
+        assert secret not in text
+
+
+async def test_a_login_and_a_logout_are_logged_at_info(
+    http: httpx.AsyncClient,
+    idp: FakeIdentityProviderClient,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.INFO):
+        cookie = await login_user(http, idp)
+        http.cookies.set(COOKIE, cookie)
+        await http.post("/api/v1/oauth/logout")
+
+    infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO]
+    assert any(m.startswith("Session activated:") and "user-1" in m for m in infos)
+    assert any(m.startswith("Logout:") and "user-1" in m for m in infos)
+    assert any(m.startswith("User sessions closed:") for m in infos)
+    assert cookie not in "\n".join(infos)
 
 
 # --- logout --------------------------------------------------------------
