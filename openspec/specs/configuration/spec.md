@@ -106,7 +106,7 @@ The system SHALL represent each loaded value as an immutable `Entry` (key, value
 - **THEN** `ConfigurationError` is raised naming the key and the file, not the value
 
 ### Requirement: Database source
-`DatabaseSource(session)` SHALL read every page of the table `public.settings` (`SettingModel`, `SettingsRepository`) in order of identifier and return one entry per row, with a normalised key and `is_encrypted` equal to `is_secret`. It MUST only read, inside a savepoint, and MUST raise `ConfigurationError` without values when the table cannot be read or a key cannot be normalised.
+`DatabaseSource(session)` SHALL read the table `public.settings` (`SettingModel`, `SettingsRepository`) with a single statement, in order of identifier, so concurrent writes cannot skip or repeat a row, and return one entry per row, with a normalised key and `is_encrypted` equal to `is_secret`. It MUST only read, inside a savepoint, and MUST raise `ConfigurationError` without values when the table cannot be read or a key cannot be normalised.
 
 #### Scenario: Rows become entries
 - **WHEN** the table has the rows `Session:IDLE_TIME` and a row with `is_secret` true
@@ -114,7 +114,7 @@ The system SHALL represent each loaded value as an immutable `Entry` (key, value
 
 #### Scenario: More than one page
 - **WHEN** the table holds more rows than one page
-- **THEN** all rows are returned
+- **THEN** all rows are returned, each exactly once, with one statement
 
 #### Scenario: Read failure
 - **WHEN** the database raises an error while reading

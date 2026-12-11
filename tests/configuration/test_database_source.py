@@ -1,7 +1,7 @@
 import logging
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from nexora.configuration import (
@@ -155,3 +155,33 @@ async def test_no_value_reaches_the_logs(
 
     assert SECRET not in caplog.text
     assert "Loaded 1 entries" in caplog.text
+
+
+async def test_it_reads_the_table_with_a_single_select(
+    engine: AsyncEngine, session: AsyncSession, settings: SettingsRepository
+) -> None:
+    for number in range(250):
+        await add(settings, f"item:n{number:03}", str(number))
+    statements: list[str] = []
+
+    def record(
+        connection: object,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        context: object,
+        executemany: bool,
+    ) -> None:
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        entries = await DatabaseSource(session).load()
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT")]
+    assert len(entries) == 250
+    assert len(selects) == 1
+    assert "count(" not in selects[0].lower()
+    assert "offset" not in selects[0].lower()

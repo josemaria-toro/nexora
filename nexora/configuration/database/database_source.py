@@ -1,5 +1,5 @@
 import logging
-from typing import ClassVar, override
+from typing import override
 
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,8 +27,6 @@ class DatabaseSource(BaseSource):
         session: The database session, which belongs to the caller.
     """
 
-    _PAGE_SIZE: ClassVar[int] = 100
-
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
@@ -40,7 +38,7 @@ class DatabaseSource(BaseSource):
 
     @override
     async def load(self) -> list[Entry]:
-        """Read every row of the table.
+        """Read every row of the table with a single statement.
 
         Returns:
             One entry per row, in order of identifier.
@@ -53,22 +51,16 @@ class DatabaseSource(BaseSource):
         entries: list[Entry] = []
         try:
             async with self._session.begin_nested():
-                page = 1
-                while True:
-                    result = await repository.select_many([], page, self._PAGE_SIZE)
-                    for row in result.items:
-                        self._session.expunge(row)
-                        entries.append(
-                            Entry(
-                                KeyNormalizer.normalize(row.key),
-                                row.value,
-                                row.is_secret,
-                                self.name,
-                            )
+                for row in await repository.select_all():
+                    self._session.expunge(row)
+                    entries.append(
+                        Entry(
+                            KeyNormalizer.normalize(row.key),
+                            row.value,
+                            row.is_secret,
+                            self.name,
                         )
-                    if not result.has_next:
-                        break
-                    page += 1
+                    )
         except ConfigurationError:
             raise
         except SQLAlchemyError:
