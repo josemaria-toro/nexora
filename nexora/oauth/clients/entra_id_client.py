@@ -1,5 +1,4 @@
 import base64
-import contextlib
 import hashlib
 import logging
 import re
@@ -17,7 +16,6 @@ from nexora.configuration import BaseConfigurationProvider
 from nexora.errors import (
     ArgumentError,
     AuthenticationError,
-    ConflictError,
     IdentityProviderError,
     NotFoundError,
     TypeCastError,
@@ -179,12 +177,10 @@ class EntraIdClient(BaseIdentityProviderClient):
                 "The identity provider gave an unexpected response"
             )
         try:
-            with contextlib.suppress(NotFoundError):
-                await self._cache.remove(f"entra:keys:{tenant}")
-            await self._cache.add(
+            await self._cache.set(
                 f"entra:keys:{tenant}", keys, self._options.keys_cache_ttl
             )
-        except (ConflictError, OverflowError):
+        except OverflowError:
             logger.warning("The signing keys could not be cached")
         return keys
 
