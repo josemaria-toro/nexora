@@ -175,17 +175,29 @@ async def test_an_invalid_master_key_fails_when_building(
 
 
 @pytest.mark.parametrize("environ", [{}, {"CONFIG_SECRET_KEY": ""}])
-async def test_without_a_key_there_is_no_cipher(
-    environ: dict[str, str], tmp_path: Path
+async def test_encrypted_entries_without_a_cipher_fail_the_build(
+    environ: dict[str, str], tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    path = write(tmp_path / "s.json", '{"password": "x"}')
+    path = write(tmp_path / "s.json", '{"password": "x-token"}')
 
-    provider = (
+    with caplog.at_level(logging.DEBUG), pytest.raises(ConfigurationError) as caught:
         await ConfigurationBuilder(environ).add_json_file(path, is_secret=True).build()
-    )
 
-    with pytest.raises(NotFoundError, match="no cipher"):
-        provider.get_secret("password")
+    assert "password" in str(caught.value)
+    assert "x-token" not in str(caught.value)
+    assert "x-token" not in caplog.text
+
+
+async def test_without_a_cipher_a_build_without_secrets_succeeds(
+    tmp_path: Path,
+) -> None:
+    path = write(tmp_path / "p.json", '{"name": "app"}')
+
+    provider = await ConfigurationBuilder({}).add_json_file(path).build()
+
+    assert provider.get_value("name") == "app"
+    with pytest.raises(NotFoundError):
+        provider.get_secret("missing")
 
 
 async def test_the_process_environment_is_used_by_default(

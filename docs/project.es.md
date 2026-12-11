@@ -226,7 +226,7 @@ El framework no lee configuración propia salvo la clave maestra; cada producto 
 | Actores | Desarrollador de producto |
 | Precondiciones | El producto define el prefijo de sus variables de entorno y sus fuentes |
 | Flujo principal | 1. Crear un `ConfigurationBuilder`. 2. Añadir las fuentes. 3. Construir el proveedor. 4. Leer valores con `get_value` o `get_secret`. |
-| Flujos alternativos y errores | Una clave inexistente lanza un error de no encontrado; un valor inválido lanza un error de conversión de tipo |
+| Flujos alternativos y errores | Una clave inexistente lanza un error de no encontrado; un valor inválido lanza un error de conversión de tipo; construir con entradas cifradas y sin cifrador, o leer un secreto que no está cifrado o no se puede descifrar, lanza un error de configuración |
 | Postcondiciones | Se dispone de un objeto de ajustes tipado e inmutable |
 
 ```mermaid
@@ -304,5 +304,6 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - `nexora.persistence`: `BaseRepository.delete` traduce los errores de integridad a `ConflictError` y mantiene la sesión utilizable; `insert` y `update` lanzan `ConflictError` solo ante violaciones de unicidad (otras violaciones de integridad lanzan `ArgumentError`); `select_many` rechaza páginas superiores a `MAX_PAGE` (10000).
 - Inicio de sesión de `nexora.oauth`: el login pendiente queda ligado al navegador que lo inició mediante una cookie `HttpOnly` de corta duración limitada a la ruta del callback; el callback rechaza con `INVALID_STATE` una petición que no lleva el valor correspondiente.
 - `nexora.logging`: los caracteres de control, U+2028, U+2029 y los surrogates sueltos se escapan en el mensaje y el nombre del logger, y el traceback y la pila de un registro se escapan y se indentan, de modo que un registro siempre sigue siendo una única entrada lógica.
+- `nexora.configuration`: `ConfigurationBuilder.build` falla con `ConfigurationError` (con las claves, nunca los valores) cuando hay entradas cifradas y no hay cifrador; un fichero JSON secreto rechaza valores que no son texto; `get_secret` lanza `NotFoundError` solo para una clave ausente y `ConfigurationError` para una clave que no es secreta, la falta de cifrador o un fallo de descifrado.
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop

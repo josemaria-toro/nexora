@@ -14,7 +14,7 @@ from nexora.cryptography import (
     Aes256GcmCipherOptions,
     BaseCipher,
 )
-from nexora.errors import NotFoundError, TypeCastError
+from nexora.errors import ConfigurationError, NotFoundError, TypeCastError
 
 SOURCE = "JSON file 'settings.json'"
 SECRET = "recognisable-secret"
@@ -114,17 +114,17 @@ def test_a_secret_can_be_typed(provider: ConfigurationProvider) -> None:
     assert provider.get_secret("database:port", int) == 42
 
 
-def test_an_entry_that_is_not_a_secret_is_not_found(
+def test_an_entry_that_is_not_a_secret_is_a_configuration_error(
     provider: ConfigurationProvider,
 ) -> None:
-    with pytest.raises(NotFoundError, match="not a secret"):
+    with pytest.raises(ConfigurationError, match="not a secret"):
         provider.get_secret("app:name")
 
 
-def test_an_encrypted_entry_that_is_not_text_is_not_found(
+def test_an_encrypted_entry_that_is_not_text_is_a_configuration_error(
     provider: ConfigurationProvider,
 ) -> None:
-    with pytest.raises(NotFoundError, match="not a secret"):
+    with pytest.raises(ConfigurationError, match="not a secret"):
         provider.get_secret("database:number")
 
 
@@ -138,14 +138,14 @@ def test_without_a_cipher_no_secret_can_be_read(
 ) -> None:
     provider = ConfigurationProvider(entries)
 
-    with pytest.raises(NotFoundError, match="no cipher"):
+    with pytest.raises(ConfigurationError, match="no cipher"):
         provider.get_secret("database:password")
 
 
 def test_a_secret_of_another_key_cannot_be_decrypted(
     provider: ConfigurationProvider,
 ) -> None:
-    with pytest.raises(NotFoundError, match="cannot be decrypted") as caught:
+    with pytest.raises(ConfigurationError, match="cannot be decrypted") as caught:
         provider.get_secret("database:other")
 
     assert "database:other" in str(caught.value)
@@ -193,7 +193,9 @@ def test_no_log_record_error_or_representation_contains_data(
             lambda: provider.get_secret("database:other"),
             lambda: provider.get_value("missing"),
         ):
-            with pytest.raises((NotFoundError, TypeCastError)) as caught:
+            with pytest.raises(
+                (NotFoundError, ConfigurationError, TypeCastError)
+            ) as caught:
                 read()
             messages.append(str(caught.value))
 

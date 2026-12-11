@@ -123,3 +123,19 @@ async def test_loading_is_logged_without_values(
 
     assert "1 entries" in caplog.text
     assert "recognisable-value" not in caplog.text
+
+
+@pytest.mark.parametrize("value", ["987654", "true", "null", "[13579]"])
+async def test_a_secret_file_rejects_values_that_are_not_text(
+    tmp_path: Path, value: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = JsonFileSource(
+        write(tmp_path / "a.json", f'{{"pin": {value}}}'), is_secret=True
+    )
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(ConfigurationError) as caught:
+        await source.load()
+
+    assert "'pin'" in str(caught.value)
+    assert value not in str(caught.value)
+    assert value not in caplog.text
