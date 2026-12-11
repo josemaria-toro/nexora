@@ -84,17 +84,91 @@ flowchart TB
 
 ## 4. Class diagram
 
-The behaviour of each component is described in its OpenSpec specification (`openspec/specs/`); this section is completed with the main classes as the specifications are archived.
+The behaviour of each component is described in its OpenSpec specification (`openspec/specs/`). The diagram shows the public classes grouped by component.
 
 ```mermaid
 classDiagram
     class BaseError
-    class ConfigurationBuilder
-    class ConfigurationProvider
-    class Database
-    class UnitOfWork
+    BaseError <|-- ArgumentError
+    BaseError <|-- AuthenticationError
+    BaseError <|-- ConfigurationError
+    BaseError <|-- ConflictError
+    BaseError <|-- CryptographyError
+    BaseError <|-- IdentityProviderError
+    BaseError <|-- NotFoundError
+    BaseError <|-- TraceContextError
+    BaseError <|-- TypeCastError
+
+    class BaseCipher {
+        <<abstract>>
+        +encrypt(secret) str
+        +decrypt(token) str
+    }
+    BaseCipher <|-- Aes256GcmCipher
+
+    class BaseCache {
+        <<abstract>>
+        +add(key, value, ttl) None
+        +get(key, expected_type) T
+        +remove(key) None
+    }
+    BaseCache <|-- InMemoryCache
+
+    class BaseSource {
+        <<abstract>>
+        +load() list~Entry~
+    }
+    BaseSource <|-- EnvironmentVariablesSource
+    BaseSource <|-- JsonFileSource
+    BaseSource <|-- DatabaseSource
+    class ConfigurationBuilder {
+        +add_environment_variables(prefix) Self
+        +add_json_file(file_name) Self
+        +add_database(session) Self
+        +build() BaseConfigurationProvider
+    }
+    class BaseConfigurationProvider {
+        <<abstract>>
+        +get_value(key, type) T
+        +get_secret(key, type) T
+    }
+    BaseConfigurationProvider <|-- ConfigurationProvider
+    ConfigurationBuilder --> BaseSource : loads
     ConfigurationBuilder --> ConfigurationProvider : builds
+    ConfigurationProvider --> BaseCipher : decrypts secrets
+
+    class Database {
+        +session() AsyncSession
+        +dispose() None
+    }
+    class UnitOfWork {
+        +session AsyncSession
+    }
+    class BaseRepository~M~ {
+        +insert(model) M
+        +select(identifier) M
+        +select_many(page) Page
+        +update(model) M
+        +delete(target) None
+    }
     UnitOfWork --> Database : uses
+    BaseRepository --> BaseModel : persists
+
+    class BaseLogger
+    BaseLogger <|-- ConsoleLogger
+    BaseLogger <|-- FlatFileLogger
+    class Activity
+    class ActivityContext
+    Activity --> ActivityContext : has
+
+    class SessionService
+    class OAuthSessionMiddleware
+    class OAuthEntraIDRouter
+    class EntraIdClient
+    BaseIdentityProviderClient <|-- EntraIdClient
+    OAuthEntraIDRouter --> EntraIdClient : uses
+    OAuthEntraIDRouter --> SessionService : uses
+    OAuthSessionMiddleware --> SessionService : uses
 ```
 
 ## 5. Usage examples
@@ -104,15 +178,44 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -e ".[dev]"
 ```
 
-Examples for each component are added together with its documentation.
+Read configuration from environment variables and use the in-memory cache (tested example):
+
+```python
+import asyncio
+from datetime import timedelta
+
+from nexora.cache import InMemoryCache, InMemoryCacheOptions
+from nexora.configuration import ConfigurationBuilder
+
+
+async def main() -> None:
+    environ = {"ORDERS_HTTP__PORT": "8080", "ORDERS_SESSION__IDLE_TIME": "30"}
+    provider = await (
+        ConfigurationBuilder(environ).add_environment_variables("ORDERS_").build()
+    )
+    print(provider.get_value("http:port", int))  # 8080
+    print(provider.get_value("session:idleTime", int))  # 30
+
+    options = InMemoryCacheOptions(
+        max_items=100,
+        default_ttl=timedelta(minutes=5),
+        cleanup_interval=timedelta(seconds=30),
+    )
+    async with InMemoryCache(options) as cache:
+        await cache.add("answer", 42)
+        print(await cache.get("answer", int))  # 42
+
+
+asyncio.run(main())
+```
 
 ## 6. Configuration
 
-The framework itself reads no configuration; each product builds its settings with `nexora.configuration`. The keys used by the components are documented in their specifications.
+The framework reads no configuration of its own besides the master key; each product builds its settings with `nexora.configuration`. The keys used by the components are documented in their specifications.
 
 | Key | Description | Type | Default | Required | Source |
 |---|---|---|---|---|---|
-| — | No keys defined by the framework itself | — | — | — | — |
+| `CONFIG_SECRET_KEY` | Master key (AES-256-GCM) that decrypts the secrets of the sources; bootstrap secret injected by the environment or a secrets manager (value never documented) | string | — | Only if secrets are read | Environment |
 
 ## 7. Use cases
 
@@ -164,6 +267,9 @@ Python 3.12 or later, Docker (tests run in containers).
 python3 -m venv .venv
 .venv/bin/python -m pip install -e ".[dev]"
 .venv/bin/python -m pip wheel . --no-deps -w dist
+docker compose -f docker-compose.test.yml run --rm tests pytest
+docker compose -f docker-compose.test.yml run --rm tests pytest -m integration --no-cov
+docker compose -f docker-compose.test.yml down -v
 ```
 
 ### Generated artifacts
