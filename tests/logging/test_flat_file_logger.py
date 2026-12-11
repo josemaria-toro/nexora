@@ -134,7 +134,7 @@ def test_it_appends_the_traceback(tmp_path: Path, make: Factory) -> None:
     logger.emit(failing)
 
     content = text(tmp_path / "app.log")
-    assert content.startswith("failed\nTraceback")
+    assert content.startswith("failed\n    Traceback")
     assert "ValueError: boom" in content
 
 

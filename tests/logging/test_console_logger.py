@@ -191,8 +191,8 @@ def test_the_traceback_follows_the_line(streams: Streams) -> None:
 
     lines = streams.err.getvalue().splitlines()
     assert lines[0].endswith("| failed")
-    assert lines[1].startswith("Traceback")
-    assert lines[-1] == "ValueError: boom"
+    assert lines[1].startswith("    Traceback")
+    assert lines[-1] == "    ValueError: boom"
 
 
 def test_an_empty_exception_info_adds_nothing(streams: Streams) -> None:
@@ -212,7 +212,7 @@ def test_the_stack_is_written_after_the_line(streams: Streams) -> None:
 
     lines = streams.out.getvalue().splitlines()
     assert lines[0].endswith("| with stack")
-    assert lines[1].startswith("Stack (most recent call last)")
+    assert lines[1].startswith("    Stack (most recent call last)")
 
 
 class FailingStream(io.StringIO):
