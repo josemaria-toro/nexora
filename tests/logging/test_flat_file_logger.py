@@ -2,7 +2,9 @@ import asyncio
 import io
 import logging
 import os
+import queue
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -453,3 +455,134 @@ def test_the_rotation_does_not_overwrite_existing_files(
     assert text(tmp_path / "app.1.log") == "keep"
     assert text(tmp_path / "app.2.log") == LINE + "\n"
     assert os.path.exists(tmp_path / "app.log")
+
+
+def test_the_oldest_rotated_files_are_deleted_beyond_the_limit(
+    tmp_path: Path, make: Factory
+) -> None:
+    logger = make(format=SHORT, max_bytes=25, max_files=2)
+
+    for item in lines(8):
+        logger.emit(item)
+
+    assert names(tmp_path) == ["app.2.log", "app.3.log", "app.log"]
+
+
+def test_every_rotated_file_is_kept_without_a_limit(
+    tmp_path: Path, make: Factory
+) -> None:
+    logger = make(format=SHORT, max_bytes=25)
+
+    for item in lines(8):
+        logger.emit(item)
+
+    assert names(tmp_path) == ["app.1.log", "app.2.log", "app.3.log", "app.log"]
+
+
+def test_the_files_with_other_names_are_not_deleted(
+    tmp_path: Path, make: Factory
+) -> None:
+    (tmp_path / "other.1.log").write_text("keep")
+    (tmp_path / "app.txt").write_text("keep")
+    logger = make(format=SHORT, max_bytes=25, max_files=1)
+
+    for item in lines(8):
+        logger.emit(item)
+
+    assert names(tmp_path) == ["app.3.log", "app.log", "app.txt", "other.1.log"]
+
+
+def test_a_failed_deletion_keeps_writing(
+    tmp_path: Path, make: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make(format=SHORT, max_bytes=25, max_files=1)
+    reported: list[logging.LogRecord] = []
+    monkeypatch.setattr(logger, "handleError", reported.append)
+
+    def failing(self: Path, missing_ok: bool = False) -> None:
+        raise OSError("denied")
+
+    monkeypatch.setattr(Path, "unlink", failing)
+    for item in lines(5):
+        logger.emit(item)
+
+    assert len(reported) == 1
+    assert names(tmp_path) == ["app.1.log", "app.2.log", "app.log"]
+    assert text(tmp_path / "app.log") == LINE + "\n"
+
+
+def test_the_records_are_written_by_another_thread_when_non_blocking(
+    tmp_path: Path, make: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make(format=SHORT, non_blocking=True)
+    threads: list[int] = []
+    original = FlatFileLogger._write
+
+    def spy(self: FlatFileLogger, item: logging.LogRecord, line: str) -> None:
+        threads.append(threading.get_ident())
+        original(self, item, line)
+
+    monkeypatch.setattr(FlatFileLogger, "_write", spy)
+    logger.emit(record("a"))
+    logger.flush()
+
+    assert text(tmp_path / "app.log") == "a\n"
+    assert threads and threads[0] != threading.get_ident()
+
+
+def test_the_close_writes_the_queued_records_in_order(
+    tmp_path: Path, make: Factory
+) -> None:
+    logger = make(format=SHORT, non_blocking=True)
+
+    for number in range(50):
+        logger.emit(record(str(number)))
+    logger.close()
+
+    expected = "".join(f"{number}\n" for number in range(50))
+    assert text(tmp_path / "app.log") == expected
+
+
+def test_the_activity_of_the_caller_is_kept_when_non_blocking(
+    tmp_path: Path, make: Factory
+) -> None:
+    logger = make(format="{trace_id}", non_blocking=True)
+
+    with Activity("op", parent=ActivityContext(trace_id=TRACE_ID, span_id=SPAN_ID)):
+        logger.emit(record())
+    logger.flush()
+
+    assert text(tmp_path / "app.log") == TRACE_ID + "\n"
+
+
+def test_a_full_queue_drops_the_record_without_blocking(
+    make: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make(format=SHORT, non_blocking=True)
+    reported: list[logging.LogRecord] = []
+    monkeypatch.setattr(logger, "handleError", reported.append)
+
+    def full(item: object) -> None:
+        raise queue.Full
+
+    monkeypatch.setattr(logger._queue, "put_nowait", full)
+    logger.emit(record())
+
+    assert len(reported) == 1
+
+
+def test_a_failing_write_in_the_thread_goes_to_handle_error(
+    make: Factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logger = make(format=SHORT, non_blocking=True)
+    reported: list[logging.LogRecord] = []
+    monkeypatch.setattr(logger, "handleError", reported.append)
+
+    def failing(item: logging.LogRecord, line: str) -> None:
+        raise OSError("disk")
+
+    monkeypatch.setattr(logger, "_write", failing)
+    logger.emit(record())
+    logger.flush()
+
+    assert len(reported) == 1

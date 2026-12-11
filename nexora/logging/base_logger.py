@@ -1,5 +1,7 @@
 import logging
+import queue
 import re
+import threading
 from abc import ABC, abstractmethod
 from datetime import UTC, datetime
 from typing import ClassVar, override
@@ -20,6 +22,12 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
     writing never reaches the caller (``handleError``). Subclasses only decide where
     the line goes, in ``_write``.
 
+    With ``non_blocking`` the line is built on the calling thread (so it carries
+    its activity) and put on a bounded queue that one background thread writes in
+    order; when the queue is full the record is dropped through ``handleError``.
+    ``flush`` waits for the queue to drain and ``close`` drains it and stops the
+    thread.
+
     Call ``attach`` to add it to ``logging``. It records no traces of its own,
     because they would re-enter it.
 
@@ -34,9 +42,22 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
     )
     _SHORT_ESCAPES: ClassVar[dict[str, str]] = {"\r": "\\r", "\n": "\\n", "\t": "\\t"}
 
+    _QUEUE_SIZE: ClassVar[int] = 10_000
+
     def __init__(self, options: O) -> None:
         super().__init__(level=options.severity_level)
         self._options = options
+        self._queue: queue.Queue[tuple[logging.LogRecord, str] | None] | None = None
+        self._worker: threading.Thread | None = None
+        if options.non_blocking:
+            self._queue = queue.Queue(self._QUEUE_SIZE)
+            self._worker = threading.Thread(
+                target=self._drain,
+                args=(self._queue,),
+                name=type(self).__name__,
+                daemon=True,
+            )
+            self._worker.start()
 
     def attach(self, logger: logging.Logger | None = None) -> None:
         """Add the handler to a logger, so its methods invoke it.
@@ -73,9 +94,42 @@ class BaseLogger[O: BaseLoggerOptions](logging.Handler, ABC):
         if not self._options.enabled or record.levelno < self.level:
             return
         try:
-            self._write(record, self.format(record))
+            line = self.format(record)
+            if self._queue is None:
+                self._write(record, line)
+            else:
+                self._queue.put_nowait((record, line))
         except Exception:  # logging reports it through handleError and never raises
             self.handleError(record)
+
+    @override
+    def flush(self) -> None:
+        """Wait until every queued record has been written, if non-blocking."""
+        if self._queue is not None and self._worker is not None:
+            self._queue.join()
+
+    @override
+    def close(self) -> None:
+        """Write the queued records, stop the thread and release the handler."""
+        self._stop_worker()
+        super().close()
+
+    def _stop_worker(self) -> None:
+        worker, self._worker = self._worker, None
+        if worker is not None and self._queue is not None:
+            self._queue.put(None)
+            worker.join()
+
+    def _drain(self, work: queue.Queue[tuple[logging.LogRecord, str] | None]) -> None:
+        while (item := work.get()) is not None:
+            record, line = item
+            try:
+                self._write(record, line)
+            except Exception:  # never reaches the caller
+                self.handleError(record)
+            finally:
+                work.task_done()
+        work.task_done()
 
     @override
     def format(self, record: logging.LogRecord) -> str:
