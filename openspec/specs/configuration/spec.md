@@ -1,0 +1,166 @@
+# configuration Specification
+
+## Purpose
+
+Provide a configuration provider that merges environment variables, JSON files and the database with a fixed precedence, reads typed values and decrypts secrets with the master key.
+
+## Requirements
+
+### Requirement: Key normalisation
+The system SHALL normalise keys with `KeyNormalizer.normalize` and `normalize_segments` into sections joined by `:`, each section in camelCase. It MUST raise `ConfigurationError` when there are no segments or a segment has no letters or digits.
+
+#### Scenario: Mixed styles are normalised
+- **WHEN** `KeyNormalizer.normalize` receives `Session:IDLE_TIME`, `HTTPServer` or `a_b_c`
+- **THEN** it returns `session:idleTime`, `httpServer` and `aBC` respectively
+
+#### Scenario: Empty segment is rejected
+- **WHEN** `KeyNormalizer.normalize` receives `a::b`, `___` or an empty string
+- **THEN** it raises `ConfigurationError` saying the segment has no words
+
+#### Scenario: No segments
+- **WHEN** `KeyNormalizer.normalize_segments` receives an empty list
+- **THEN** it raises `ConfigurationError` saying the key cannot be empty
+
+### Requirement: Entries and source contract
+The system SHALL represent each loaded value as an immutable `Entry` (key, value, is_encrypted, source) whose `repr` MUST NOT contain the value. Every source SHALL implement `BaseSource`, exposing a `name` and an async `load()` that returns normalised entries.
+
+#### Scenario: Entry representation hides the value
+- **WHEN** the `repr` of an `Entry` is taken
+- **THEN** the value does not appear in it
+
+#### Scenario: Entry is immutable
+- **WHEN** a field of an `Entry` is assigned
+- **THEN** the assignment fails
+
+### Requirement: Environment variables source
+`EnvironmentVariablesSource(prefix, environ)` SHALL load only variables whose name starts with the case-sensitive prefix, remove the prefix, treat `__` as section separator and `_` as word separator, and return non-encrypted entries. It MUST skip `CONFIG_SECRET_KEY` and variables that are only the prefix, and MUST raise `ConfigurationError` for an empty prefix or a name that cannot be normalised (naming the variable, not its value).
+
+#### Scenario: Prefixed variables become entries
+- **WHEN** the prefix is `APP__` and the environment has `APP__SESSION__IDLE_TIME=30`
+- **THEN** `load()` returns an entry with key `session:idleTime`, value `30` and `is_encrypted` false
+
+#### Scenario: Master key is never loaded
+- **WHEN** `CONFIG_SECRET_KEY` is present and matches the prefix
+- **THEN** no entry is returned for it
+
+#### Scenario: Empty prefix
+- **WHEN** the source is created with an empty prefix
+- **THEN** `ConfigurationError` is raised
+
+#### Scenario: Invalid variable name
+- **WHEN** a prefixed variable name has a segment with no words
+- **THEN** `load()` raises `ConfigurationError` mentioning the variable name and not the value
+
+### Requirement: JSON file source
+`JsonFileSource(file_name, is_optional, is_secret)` SHALL read a UTF-8 JSON file whose root is an object, flatten nested objects joining names with `:`, normalise keys, keep arrays as lists under their parent key and keep scalar JSON types. Entries SHALL be marked encrypted if and only if `is_secret` is true.
+
+#### Scenario: Nested objects are flattened
+- **WHEN** the file contains `{"Database": {"MAX_SIZE": 5, "hosts": ["a", "b"]}}`
+- **THEN** `load()` returns `database:maxSize` with the integer 5 and `database:hosts` with the list `["a", "b"]`
+
+#### Scenario: Secret file
+- **WHEN** the source is created with `is_secret=True`
+- **THEN** every entry has `is_encrypted` true
+
+#### Scenario: Missing optional file
+- **WHEN** the file does not exist and `is_optional` is true
+- **THEN** `load()` returns no entries
+
+### Requirement: JSON file errors
+`JsonFileSource.load()` MUST raise `ConfigurationError` when a required file is missing, cannot be read, is not valid UTF-8 or valid JSON, has a root that is not an object, or contains a key that cannot be normalised. Messages SHALL name the file and MUST NOT include its content.
+
+#### Scenario: Missing required file
+- **WHEN** the file does not exist and `is_optional` is false
+- **THEN** `ConfigurationError` is raised
+
+#### Scenario: Invalid JSON
+- **WHEN** the file content is not valid JSON
+- **THEN** `ConfigurationError` is raised and its message and the logs do not contain the content
+
+#### Scenario: Root is not an object
+- **WHEN** the file root is an array
+- **THEN** `ConfigurationError` is raised
+
+### Requirement: Database source
+`DatabaseSource(session)` SHALL read every page of the table `public.settings` (`SettingModel`, `SettingsRepository`) in order of identifier and return one entry per row, with a normalised key and `is_encrypted` equal to `is_secret`. It MUST only read, inside a savepoint, and MUST raise `ConfigurationError` without values when the table cannot be read or a key cannot be normalised.
+
+#### Scenario: Rows become entries
+- **WHEN** the table has the rows `Session:IDLE_TIME` and a row with `is_secret` true
+- **THEN** `load()` returns normalised keys and the secret entry has `is_encrypted` true
+
+#### Scenario: More than one page
+- **WHEN** the table holds more rows than one page
+- **THEN** all rows are returned
+
+#### Scenario: Read failure
+- **WHEN** the database raises an error while reading
+- **THEN** `ConfigurationError` is raised and the session remains usable
+
+#### Scenario: Session is not committed or closed
+- **WHEN** `load()` finishes
+- **THEN** the caller's session is neither committed nor closed
+
+### Requirement: Builder merge and precedence
+`ConfigurationBuilder` SHALL provide chainable `add_environment_variables(prefix)`, `add_json_file(file_name, is_optional, is_secret)` and `add_database(session)`, and `build()` SHALL return a provider merging all sources. For a key defined in several sources, database MUST override JSON files and JSON files MUST override environment variables, whatever the order of the calls; among sources of the same kind the last one added prevails.
+
+#### Scenario: Precedence is independent of call order
+- **WHEN** the same key is defined in an environment source, a JSON file and the database, added in any order
+- **THEN** the provider returns the database value, or the JSON value if there is no database entry
+
+#### Scenario: Last source of a kind wins
+- **WHEN** two JSON files define the same key
+- **THEN** the value of the file added last is returned
+
+#### Scenario: Chaining and defaults
+- **WHEN** the add methods are called
+- **THEN** each returns the builder, and the process environment is used if no `environ` was given
+
+### Requirement: Builder failures and cipher resolution
+`build()` MUST raise `ConfigurationError` when a source fails (an unexpected failure is wrapped in a message naming the source and not the cause), or a source defines the same normalised key twice. The builder SHALL use the given `cipher`; otherwise, if the environment holds a non-empty `CONFIG_SECRET_KEY`, it SHALL create an `Aes256GcmCipher` from it, and if not, the provider has no cipher. An invalid master key MUST fail the build with `ConfigurationError`.
+
+#### Scenario: Duplicate key in one source
+- **WHEN** a JSON file has keys `max_size` and `maxSize` in the same object
+- **THEN** `build()` raises `ConfigurationError` naming the source and the key
+
+#### Scenario: Cipher from the environment
+- **WHEN** no cipher is given and `CONFIG_SECRET_KEY` is set to a valid key
+- **THEN** secrets can be read through the provider
+
+#### Scenario: Given cipher wins
+- **WHEN** both a cipher and `CONFIG_SECRET_KEY` are supplied
+- **THEN** the given cipher is used
+
+#### Scenario: No master key
+- **WHEN** `CONFIG_SECRET_KEY` is missing or empty and no cipher is given
+- **THEN** `get_secret` on any key raises `NotFoundError`
+
+### Requirement: Provider typed reads and secrets
+`ConfigurationProvider.get_value(key, value_type=str)` SHALL return the value converted to the type without decrypting it, and `get_secret` SHALL decrypt an encrypted text value with the cipher and convert it. Keys MUST be matched exactly. Values, secrets and encrypted texts MUST NOT appear in errors, logs or representations.
+
+#### Scenario: Typed value
+- **WHEN** `get_value("session:idleTime", int)` is called for the text `30`
+- **THEN** the integer 30 is returned
+
+#### Scenario: Missing key or different case
+- **WHEN** `get_value` is called with a key that does not exist exactly as given
+- **THEN** `NotFoundError` is raised
+
+#### Scenario: Provider keeps its own copy
+- **WHEN** the mapping passed to the provider is modified afterwards
+- **THEN** the provider's reads are unchanged
+
+#### Scenario: Encrypted value read as value
+- **WHEN** `get_value` is called for an encrypted entry
+- **THEN** the encrypted text is returned undecrypted
+
+#### Scenario: Secret is decrypted
+- **WHEN** `get_secret` is called for an encrypted entry and the cipher matches
+- **THEN** the clear text is returned, converted if a type is given
+
+#### Scenario: Secret errors
+- **WHEN** `get_secret` is called for a non-encrypted key, without a cipher, or with a cipher that cannot decrypt the value
+- **THEN** `NotFoundError` is raised without revealing any value
+
+#### Scenario: Failed conversion
+- **WHEN** a value cannot be converted to the requested type
+- **THEN** `TypeCastError` is raised naming the key, source and type, not the value
