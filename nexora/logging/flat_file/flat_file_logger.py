@@ -18,7 +18,11 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
     the highest number in the directory plus one) and a new file with the
     configured name is started. A record larger than the maximum is written whole,
     alone, in a fresh file. If the rotation fails, the error goes to
-    ``handleError`` and writing continues in the current file. When ``max_files``
+    ``handleError`` and writing continues in the current file; after a failed
+    rename the size count restarts, so the rotation is tried again only after
+    another ``max_bytes`` have been written. If the file cannot be reopened after
+    a rotation, the error goes to ``handleError``, the record is lost and the
+    file is reopened on the next record, until it succeeds. When ``max_files``
     is set, after each rotation the rotated files with the lowest numbers beyond
     that count are deleted (never the active file or files with other names); a
     failure deleting goes to ``handleError``.
@@ -58,12 +62,13 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
             self._path.parent.mkdir(
                 mode=self._DIRECTORY_MODE, parents=True, exist_ok=True
             )
-            self._stream = self._open()
+            stream = self._open()
+            self._stream: IO[str] | None = stream
             try:
-                self._size = os.fstat(self._stream.fileno()).st_size
+                self._size = os.fstat(stream.fileno()).st_size
                 self._last_number = self._highest_number()
             except OSError:
-                self._stream.close()
+                stream.close()
                 raise
         except OSError:
             raise ConfigurationError(
@@ -76,7 +81,8 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
         self._stop_worker()
         self.acquire()
         try:
-            self._stream.close()
+            if self._stream is not None:
+                self._stream.close()
         finally:
             self.release()
         super().close()
@@ -117,29 +123,51 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
         except OSError:
             self.handleError(record)
 
-    def _rotate(self, record: logging.LogRecord) -> None:
+    def _reopen(self, record: logging.LogRecord) -> IO[str] | None:
+        try:
+            stream = self._open()
+            try:
+                self._size = os.fstat(stream.fileno()).st_size
+            except OSError:
+                stream.close()
+                raise
+        except OSError:
+            self._stream = None
+            self.handleError(record)
+            return None
+        self._stream = stream
+        return stream
+
+    def _rotate(self, record: logging.LogRecord, stream: IO[str]) -> None:
         try:
             number = max(self._last_number, self._highest_number()) + 1
         except OSError:
             self.handleError(record)
             return
-        self._stream.close()
+        stream.close()
+        self._stream = None
         self._last_number = number
         target = self._path.with_name(f"{self._stem}.{number}{self._suffix}")
         try:
             self._path.rename(target)
-            self._size = 0
         except OSError:
             self.handleError(record)
-        self._stream = self._open()
-        self._prune(record)
+        if self._reopen(record) is not None:
+            self._size = 0
+            self._prune(record)
 
     @override
     def _write(self, record: logging.LogRecord, line: str) -> None:
         data = line + "\n"
         size = len(data.encode(self._ENCODING, self._ERRORS))
+        stream = self._stream or self._reopen(record)
+        if stream is None:
+            return
         if self._size > 0 and self._size + size > self._options.max_bytes:
-            self._rotate(record)
-        self._stream.write(data)
-        self._stream.flush()
+            self._rotate(record, stream)
+            stream = self._stream
+            if stream is None:
+                return
+        stream.write(data)
+        stream.flush()
         self._size += size
