@@ -17,8 +17,10 @@ from nexora.configuration import BaseConfigurationProvider
 from nexora.errors import (
     ArgumentError,
     AuthenticationError,
+    ConflictError,
     IdentityProviderError,
     NotFoundError,
+    TypeCastError,
 )
 from nexora.oauth.clients.base_identity_provider_client import (
     BaseIdentityProviderClient,
@@ -40,7 +42,8 @@ class EntraIdClient(BaseIdentityProviderClient):
     configuration through the key of the application. The identity token is accepted
     only with the algorithm RS256, a key of the tenant, and the issuer, audience and
     tenant of the application. The signing keys are cached and fetched again, at most
-    once per ``MIN_REFETCH_INTERVAL``, when a token names an unknown key.
+    once per ``MIN_REFETCH_INTERVAL``, when a token names an unknown key. The cache is
+    only an optimization: its failures never fail the validation.
 
     The errors have fixed messages: tokens, codes, secrets and the responses of the
     provider never appear in an error, a log record or a representation.
@@ -170,11 +173,14 @@ class EntraIdClient(BaseIdentityProviderClient):
             raise IdentityProviderError(
                 "The identity provider gave an unexpected response"
             )
-        with contextlib.suppress(NotFoundError):
-            await self._cache.remove(f"entra:keys:{tenant}")
-        await self._cache.add(
-            f"entra:keys:{tenant}", keys, self._options.keys_cache_ttl
-        )
+        try:
+            with contextlib.suppress(NotFoundError):
+                await self._cache.remove(f"entra:keys:{tenant}")
+            await self._cache.add(
+                f"entra:keys:{tenant}", keys, self._options.keys_cache_ttl
+            )
+        except (ConflictError, OverflowError):
+            logger.warning("The signing keys could not be cached")
         return keys
 
     @staticmethod
@@ -204,7 +210,7 @@ class EntraIdClient(BaseIdentityProviderClient):
         cached = True
         try:
             keys = await self._cache.get(f"entra:keys:{tenant}", list)
-        except NotFoundError:
+        except (NotFoundError, TypeCastError):
             keys = await self._fetch_keys(tenant)
             cached = False
         jwk = next((key for key in keys if key.get("kid") == kid), None)
