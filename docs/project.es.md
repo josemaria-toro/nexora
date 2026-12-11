@@ -274,6 +274,16 @@ docker compose -f docker-compose.test.yml run --rm tests pytest -m integration -
 docker compose -f docker-compose.test.yml down -v
 ```
 
+La imagen de pruebas es reproducible y sin privilegios: `Dockerfile.test` fija por digest la imagen base de Python (y `docker-compose.test.yml` la de PostgreSQL), fija pip, instala las dependencias con las versiones exactas de `constraints.txt` (`-c constraints.txt`) y se ejecuta como el usuario no root `nexora`. Las versiones se refrescan cada mes, y siempre que cambien los rangos de `pyproject.toml`, así; después se revisa el diff y se ejecuta `pip-audit`:
+
+```bash
+docker run --rm -v "$PWD":/src:ro python:3.12-slim sh -c 'cp -r /src /w && cd /w && python -m venv /v && /v/bin/python -m pip install -q "pip==26.3.1" && /v/bin/python -m pip install -q -e ".[dev]" && /v/bin/python -m pip freeze --exclude-editable' > constraints.txt
+docker compose -f docker-compose.test.yml build --no-cache tests
+docker compose -f docker-compose.test.yml run --rm tests pip-audit
+```
+
+Para actualizar una imagen base, se sustituye su digest (`docker buildx imagetools inspect <imagen>:<etiqueta>`).
+
 ### Artefactos generados
 Un wheel de Python llamado `nexora-<versión>`. Las versiones de producción coinciden con la etiqueta `v<major>.<minor>.<revision>` de `main`.
 
@@ -306,6 +316,7 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - `nexora.cryptography`: el formato de token versionado de `Aes256GcmCipher`: `encrypt(secret, context)` vincula el token a un contexto (base64 del byte de versión `0x01`, el nonce y el texto cifrado, con el contexto como datos asociados de AES-GCM) y `decrypt(token, context)` solo lo abre con ese mismo contexto. Sin contexto el formato no cambia.
 
 ### Changed
+- Imagen Docker de pruebas: las dependencias se instalan con las versiones exactas del nuevo `constraints.txt`, las imágenes base de Python y PostgreSQL se fijan por digest, pip se fija y las pruebas se ejecutan como el usuario sin privilegios `nexora`.
 - `nexora.cache`: `InMemoryCache` mantiene una cota inferior de la caducidad más próxima y omite el recorrido de elementos caducados mientras ninguno pueda haber caducado, de modo que añadir a una caché llena de elementos vivos ya no recorre todos los elementos en cada llamada.
 - Login con Entra ID de `nexora.oauth`: las claves de firma se guardan en caché con un único `BaseCache.set`, de modo que una escritura en caché fallida ya no elimina las claves guardadas anteriormente.
 - `nexora.cryptography`: `BaseCipher.encrypt` y `decrypt` reciben un `context` opcional; las implementaciones de terceros deben aceptarlo. Los tokens ya producidos (formato sin versión, que también usa `oauth-http-proxy`) se siguen descifrando, ignorando el contexto.
