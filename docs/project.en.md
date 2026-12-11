@@ -300,6 +300,7 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.oauth` Entra ID login: identity provider client (`EntraIdClient`) and the login, callback and logout router (`OAuthEntraIDRouter`).
 
 ### Fixed
+- `nexora.oauth` Entra ID login: the signing-key cache is only an optimization; a cache write that fails with `ConflictError` or `OverflowError` is logged and the fetched keys are used, and a cached element of another type is treated as a miss, so no cache failure fails a login.
 - `nexora.persistence`: `BaseRepository.delete` maps integrity errors to `ConflictError` and keeps the session usable; `insert` and `update` raise `ConflictError` only for unique violations (other integrity violations raise `ArgumentError`); `select_many` rejects pages above `MAX_PAGE` (10000).
 - `nexora.oauth` login: the pending login is bound to the browser that started it through a short-lived `HttpOnly` cookie scoped to the callback path; the callback rejects, with `INVALID_STATE`, a request that does not carry the matching value.
 - `nexora.logging`: control characters, U+2028, U+2029 and lone surrogates are escaped in the message and the logger name, and the traceback and stack of a record are escaped and indented, so a record always stays one logical entry.

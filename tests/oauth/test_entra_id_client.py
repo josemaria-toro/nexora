@@ -2,6 +2,7 @@ import base64
 import hashlib
 import logging
 import time
+from collections.abc import Awaitable, Callable
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -9,7 +10,13 @@ import httpx
 import jwt
 import pytest
 
-from nexora.errors import ArgumentError, AuthenticationError, IdentityProviderError
+from nexora.errors import (
+    ArgumentError,
+    AuthenticationError,
+    ConflictError,
+    IdentityProviderError,
+    TypeCastError,
+)
 from nexora.oauth import BaseIdentityProviderClient, EntraIdClient
 from tests.oauth.conftest import CLIENT_SECRET, entra_application
 from tests.oauth.fake_entra_id import AUTHORITY, CLIENT_ID, TENANT, FakeEntraId, new_key
@@ -285,6 +292,43 @@ async def test_a_token_without_key_identifier_is_rejected(entra_client: Setup) -
 
 
 # --- signing keys -------------------------------------------------------------------
+
+
+def failing(error: Exception) -> Callable[..., Awaitable[None]]:
+    """An asynchronous function that always raises the given error."""
+
+    async def raiser(*_: object, **__: object) -> None:
+        raise error
+
+    return raiser
+
+
+@pytest.mark.parametrize("error", [ConflictError("x"), OverflowError("x")])
+async def test_a_failing_cache_write_does_not_fail_the_login(
+    entra_client: Setup,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    error: Exception,
+) -> None:
+    client, entra, _ = entra_client
+    monkeypatch.setattr(client._cache, "add", failing(error))
+
+    with caplog.at_level(logging.WARNING):
+        await client.exchange_code(entra_application(), "one", VERIFIER)
+
+    assert entra.key_requests() == 1
+    assert "The signing keys could not be cached" in caplog.text
+
+
+async def test_a_cached_element_of_another_type_is_a_miss(
+    entra_client: Setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, entra, _ = entra_client
+    monkeypatch.setattr(client._cache, "get", failing(TypeCastError("x")))
+
+    await client.exchange_code(entra_application(), "one", VERIFIER)
+
+    assert entra.key_requests() == 1
 
 
 async def test_the_keys_are_cached(entra_client: Setup) -> None:
