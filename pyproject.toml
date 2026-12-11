@@ -53,13 +53,14 @@ ban-relative-imports = "all"
 convention = "google"
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["D", "S101"]
+"tests/**" = ["D", "S101", "S105", "S106"]  # fictitious credentials in tests
 
 [tool.mypy]
 strict = true
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 addopts = "--cov --cov-report=term-missing -m 'not integration and not e2e'"
 markers = [
@@ -74,3 +75,21 @@ branch = true
 [tool.coverage.report]
 fail_under = 80
 skip_empty = true
+
+[tool.importlinter]
+root_packages = ["nexora"]
+
+[[tool.importlinter.contracts]]
+name = "Components only depend on lower components"
+type = "layers"
+layers = [
+    "nexora.oauth",
+    "nexora.configuration",
+    "nexora.logging",
+    "nexora.persistence",
+    "nexora.cache",
+    "nexora.cryptography",
+    "nexora.diagnostics",
+    "nexora.core",
+    "nexora.errors",
+]
