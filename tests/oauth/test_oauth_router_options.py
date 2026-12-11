@@ -51,5 +51,6 @@ def test_the_error_codes_are_the_catalogue() -> None:
         "INVALID_STATE",
         "INVALID_TOKEN",
         "TOKEN_EXCHANGE_FAILED",
+        "TOO_MANY_LOGINS",
         "UNAUTHENTICATED",
     }

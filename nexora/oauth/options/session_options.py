@@ -19,6 +19,9 @@ class SessionOptions:
             refreshed.
         activity_interval: The minimum time between two extensions of a session; at
             most half of the idle timeout, so that the idle expiration slides.
+        max_pending_logins_per_address: The most logins in progress (pending
+            sessions that have not expired) a client address can have; a login
+            above it is refused. It is at least 1.
         cookie_name: The name of the session cookie.
         cookie_secure: Whether the cookie is only sent over HTTPS.
         cookie_same_site: The ``SameSite`` attribute of the cookie.
@@ -26,7 +29,7 @@ class SessionOptions:
     Raises:
         ConfigurationError: If a duration is not positive or the idle timeout is
             longer than the absolute one, or the activity interval is longer than
-            half of the idle one.
+            half of the idle one, or the limit of pending logins is below 1.
     """
 
     idle_timeout: timedelta = timedelta(minutes=30)
@@ -34,6 +37,7 @@ class SessionOptions:
     login_timeout: timedelta = timedelta(minutes=10)
     refresh_window: timedelta = timedelta(minutes=5)
     activity_interval: timedelta = timedelta(seconds=60)
+    max_pending_logins_per_address: int = 30
     cookie_name: str = "__Host-session"
     cookie_secure: bool = True
     cookie_same_site: Literal["lax", "strict"] = "lax"
@@ -56,6 +60,10 @@ class SessionOptions:
             raise ConfigurationError(
                 "The activity interval cannot be longer than half the idle timeout"
             )
+        if self.max_pending_logins_per_address < 1:
+            raise ConfigurationError(
+                "The limit of pending logins per address must be at least 1"
+            )
         if not self.cookie_name:
             raise ConfigurationError("The cookie name cannot be empty")
         if self.cookie_same_site not in ("lax", "strict"):
@@ -67,9 +75,10 @@ class SessionOptions:
 
         The durations are in seconds (``idleTimeoutSeconds``,
         ``absoluteTimeoutSeconds``, ``loginTimeoutSeconds``,
-        ``refreshWindowSeconds`` and ``activityIntervalSeconds``) and the cookie in
-        ``cookieName``, ``cookieSecure`` and ``cookieSameSite``. A key that is
-        missing keeps its default.
+        ``refreshWindowSeconds`` and ``activityIntervalSeconds``), the limit of
+        pending logins per client address in ``maxPendingLoginsPerAddress`` and the
+        cookie in ``cookieName``, ``cookieSecure`` and ``cookieSameSite``. A key that
+        is missing keeps its default.
 
         Args:
             provider: The configuration provider.
@@ -90,6 +99,13 @@ class SessionOptions:
             except NotFoundError:
                 return default
 
+        try:
+            max_pending = provider.get_value(
+                "oauth:session:maxPendingLoginsPerAddress", int
+            )
+        except NotFoundError:
+            max_pending = defaults.max_pending_logins_per_address
+
         def text(name: str, default: str) -> str:
             try:
                 return provider.get_value(f"oauth:session:{name}")
@@ -107,6 +123,7 @@ class SessionOptions:
             login_timeout=seconds("loginTimeout", defaults.login_timeout),
             refresh_window=seconds("refreshWindow", defaults.refresh_window),
             activity_interval=seconds("activityInterval", defaults.activity_interval),
+            max_pending_logins_per_address=max_pending,
             cookie_name=text("cookieName", defaults.cookie_name),
             cookie_secure=secure,
             cookie_same_site=same_site,  # type: ignore[arg-type]

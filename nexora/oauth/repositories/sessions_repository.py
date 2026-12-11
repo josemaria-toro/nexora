@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, CursorResult, Delete, delete, or_, select
+from sqlalchemy import ColumnElement, CursorResult, Delete, delete, func, or_, select
 
 from nexora.oauth.models.session_model import SessionModel
 from nexora.oauth.values.session_status import SessionStatus
@@ -50,6 +50,24 @@ class SessionsRepository(BaseRepository[SessionModel]):
         model.browser_binding_hash = None
         model.code_verifier_encrypted = None
         return await self._save(model)
+
+    async def count_pending_by_address(self, ip_address: str, now: datetime) -> int:
+        """Count the logins in progress of a client address.
+
+        Returns:
+            The number of ``PENDING`` sessions of the address that have not expired.
+        """
+        statement = (
+            select(func.count())
+            .select_from(SessionModel)
+            .where(
+                SessionModel.status == SessionStatus.PENDING,
+                SessionModel.ip_address == ip_address,
+                SessionModel.idle_expires_at > now,
+                SessionModel.absolute_expires_at > now,
+            )
+        )
+        return int(await self._session.scalar(statement) or 0)
 
     async def delete_by_subject(self, application_id: UUID, subject: str) -> int:
         """Delete every session of a user in an application.

@@ -192,3 +192,38 @@ async def test_delete_expired_removes_the_expired_and_the_invalidated(
 
 def test_the_model_is_one_type() -> None:
     assert SessionModel.__tablename__ == "sessions"
+
+
+async def test_count_pending_by_address_counts_only_live_pending_logins_of_it(
+    owner: ApplicationModel, sessions: SessionsRepository
+) -> None:
+    mine = "203.0.113.7"
+    live = {
+        "idle_expires_at": NOW + timedelta(minutes=5),
+        "absolute_expires_at": NOW + timedelta(minutes=5),
+    }
+    await insert_session(
+        sessions, owner.id, **pending(state_hash="a", ip_address=mine, **live)
+    )
+    await insert_session(
+        sessions, owner.id, **pending(state_hash="b", ip_address=mine, **live)
+    )
+    await insert_session(
+        sessions, owner.id, **pending(state_hash="c", ip_address="198.51.100.1", **live)
+    )
+    await insert_session(
+        sessions,
+        owner.id,
+        **pending(
+            state_hash="d",
+            ip_address=mine,
+            idle_expires_at=NOW,
+            absolute_expires_at=NOW,
+        ),
+    )
+    await insert_session(
+        sessions, owner.id, **active(token_hash="t", ip_address=mine, **live)
+    )
+
+    assert await sessions.count_pending_by_address(mine, NOW) == 2
+    assert await sessions.count_pending_by_address("192.0.2.9", NOW) == 0

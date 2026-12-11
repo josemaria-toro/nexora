@@ -4,6 +4,7 @@ from datetime import timedelta
 import pytest
 
 from nexora.cryptography import Aes256GcmCipher
+from nexora.errors import RateLimitError
 from nexora.oauth import (
     ApplicationModel,
     ApplicationsRepository,
@@ -379,3 +380,60 @@ async def test_without_a_clock_it_uses_the_system_time(
     login = await start(service, owner)
 
     assert await service.find_pending(login.state) is login.session
+
+
+async def test_a_login_above_the_limit_of_its_address_is_refused_and_logged(
+    sessions: SessionsRepository,
+    cipher: Aes256GcmCipher,
+    clock: FakeUtcClock,
+    owner: ApplicationModel,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    service = SessionService(
+        sessions, cipher, SessionOptions(max_pending_logins_per_address=2), clock
+    )
+    first = await start(service, owner)
+    await start(service, owner)
+
+    with caplog.at_level(logging.WARNING):
+        with pytest.raises(RateLimitError):
+            await start(service, owner)
+        with pytest.raises(RateLimitError):
+            await start(service, owner)
+
+    record = next(r for r in caplog.records if "limit reached" in r.getMessage())
+    assert record.levelno == logging.WARNING
+    assert "203.0.113.7" in record.getMessage()
+    assert first.state not in caplog.text
+    assert first.browser_binding not in caplog.text
+    other = await service.start_login(owner.id, "https://app.example.com/", "192.0.2.1")
+    assert other.session.ip_address == "192.0.2.1"
+
+
+async def test_the_limit_frees_up_when_a_login_ends_or_expires(
+    sessions: SessionsRepository,
+    cipher: Aes256GcmCipher,
+    clock: FakeUtcClock,
+    owner: ApplicationModel,
+) -> None:
+    options = SessionOptions(max_pending_logins_per_address=1)
+    service = SessionService(sessions, cipher, options, clock)
+    login = await start(service, owner)
+    with pytest.raises(RateLimitError):
+        await start(service, owner)
+
+    await service.activate(
+        login.session,
+        subject="u",
+        user_name=None,
+        user_email=None,
+        access_token=ACCESS,
+        refresh_token=None,
+        access_token_lifetime=LIFETIME,
+    )
+    await start(service, owner)
+    with pytest.raises(RateLimitError):
+        await start(service, owner)
+    clock.advance(options.login_timeout + timedelta(seconds=1))
+
+    await start(service, owner)

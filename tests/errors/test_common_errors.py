@@ -9,6 +9,7 @@ from nexora.errors import (
     ConfigurationError,
     ConflictError,
     NotFoundError,
+    RateLimitError,
     TypeCastError,
 )
 
@@ -17,6 +18,7 @@ COMMON_ERRORS = [
     (ConflictError, "conflict"),
     (TypeCastError, "type_cast"),
     (ConfigurationError, "configuration"),
+    (RateLimitError, "rate_limit"),
 ]
 
 

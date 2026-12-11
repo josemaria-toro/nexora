@@ -117,3 +117,27 @@ def test_the_statuses_are_the_values_of_the_table() -> None:
         "ACTIVE",
         "INVALIDATED",
     }
+
+
+def test_the_limit_of_pending_logins_defaults_to_a_safe_value() -> None:
+    assert SessionOptions().max_pending_logins_per_address == 30
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_a_limit_of_pending_logins_below_one_is_rejected(value: int) -> None:
+    with pytest.raises(ConfigurationError):
+        SessionOptions(max_pending_logins_per_address=value)
+
+
+async def test_it_reads_the_limit_of_pending_logins_from_the_configuration() -> None:
+    provider = (
+        await ConfigurationBuilder(
+            {"APP_OAUTH__SESSION__MAX_PENDING_LOGINS_PER_ADDRESS": "5"}
+        )
+        .add_environment_variables("APP_")
+        .build()
+    )
+
+    options = SessionOptions.from_configuration(provider)
+
+    assert options.max_pending_logins_per_address == 5

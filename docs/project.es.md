@@ -96,6 +96,7 @@ classDiagram
     BaseError <|-- CryptographyError
     BaseError <|-- IdentityProviderError
     BaseError <|-- NotFoundError
+    BaseError <|-- RateLimitError
     BaseError <|-- TraceContextError
     BaseError <|-- TypeCastError
 
@@ -297,6 +298,7 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Componente `nexora.logging`: loggers de consola y de fichero plano (`ConsoleLogger`, `FlatFileLogger`) con rotación por tamaño y contexto de traza.
 - Componente `nexora.configuration`: proveedor de configuración construido a partir de variables de entorno, ficheros JSON y base de datos, con secretos cifrados y lecturas tipadas.
 - Sesiones de `nexora.oauth`: sesiones en el servidor con cookie opaca (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), aplicaciones y sus repositorios.
+- Límite de logins de `nexora.oauth`: `SessionOptions.max_pending_logins_per_address` (por defecto 30, clave `oauth:session:maxPendingLoginsPerAddress`) limita los logins pendientes no caducados de una dirección de cliente; `GET /login` responde `429` `TOO_MANY_LOGINS` con `Retry-After`, y `SessionService.start_login` lanza el nuevo `RateLimitError` (código `rate_limit`) y registra un WARNING sin secretos. La comprobación no es atómica con la inserción, por lo que peticiones concurrentes pueden superar el límite por unas pocas, y no sustituye a un limitador de tasa delante del router.
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
 
 ### Fixed

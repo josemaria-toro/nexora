@@ -8,7 +8,7 @@ from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from nexora.cryptography import BaseCipher
-from nexora.errors import AuthenticationError, IdentityProviderError
+from nexora.errors import AuthenticationError, IdentityProviderError, RateLimitError
 from nexora.oauth.clients.base_identity_provider_client import (
     BaseIdentityProviderClient,
 )
@@ -37,7 +37,10 @@ class OAuthEntraIDRouter(APIRouter):
     ``POST {prefix}/logout``. Each step uses its own short unit of work, and none is
     open while the identity provider is called. The login is bound to the browser that
     started it: ``/login`` sets a short-lived cookie scoped to the callback path and
-    ``/callback`` rejects the request when it does not carry the matching value. The
+    ``/callback`` rejects the request when it does not carry the matching value. A
+    client address cannot have more logins in progress than
+    ``SessionOptions.max_pending_logins_per_address``; the next one is answered
+    ``429``. The
     router never exposes tokens, codes, states, nonces, cookie values or secrets in
     an answer or a log record.
 
@@ -99,9 +102,12 @@ class OAuthEntraIDRouter(APIRouter):
                     return self._reject(
                         request, OAuthErrorCode.INVALID_REDIRECT_URL, application.id
                     )
-                start = await service.start_login(
-                    application.id, normalized, self._client_address(request)
-                )
+                try:
+                    start = await service.start_login(
+                        application.id, normalized, self._client_address(request)
+                    )
+                except RateLimitError:
+                    return self._too_many_logins()
                 url = self._client.authorization_url(
                     application, start.state, start.nonce, start.code_verifier
                 )
@@ -334,6 +340,15 @@ class OAuthEntraIDRouter(APIRouter):
             application_id,
             self._client_address(request),
         )
+
+    def _too_many_logins(self) -> Response:
+        """Answer ``429`` with the time after which the pending logins expire."""
+        retry_after = int(self._session_options.login_timeout.total_seconds())
+        response = JSONResponse(
+            {"errorCode": OAuthErrorCode.TOO_MANY_LOGINS.value}, status_code=429
+        )
+        response.headers["Retry-After"] = str(retry_after)
+        return self._finish(response)
 
     def _bad_request(self, code: OAuthErrorCode) -> Response:
         return self._finish(JSONResponse({"errorCode": code.value}, status_code=400))
