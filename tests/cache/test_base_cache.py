@@ -22,5 +22,5 @@ def test_a_subclass_must_implement_every_operation() -> None:
         IncompleteCache()  # type: ignore[abstract]
 
 
-def test_the_contract_declares_the_three_operations() -> None:
-    assert BaseCache.__abstractmethods__ == {"add", "get", "remove"}
+def test_the_contract_declares_the_four_operations() -> None:
+    assert BaseCache.__abstractmethods__ == {"add", "set", "get", "remove"}

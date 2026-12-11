@@ -13,7 +13,6 @@ import pytest
 from nexora.errors import (
     ArgumentError,
     AuthenticationError,
-    ConflictError,
     IdentityProviderError,
     TypeCastError,
 )
@@ -306,7 +305,7 @@ def failing(error: Exception) -> Callable[..., Awaitable[None]]:
     return raiser
 
 
-@pytest.mark.parametrize("error", [ConflictError("x"), OverflowError("x")])
+@pytest.mark.parametrize("error", [OverflowError("x")])
 async def test_a_failing_cache_write_does_not_fail_the_login(
     entra_client: Setup,
     monkeypatch: pytest.MonkeyPatch,
@@ -314,7 +313,7 @@ async def test_a_failing_cache_write_does_not_fail_the_login(
     error: Exception,
 ) -> None:
     client, entra, _ = entra_client
-    monkeypatch.setattr(client._cache, "add", failing(error))
+    monkeypatch.setattr(client._cache, "set", failing(error))
 
     with caplog.at_level(logging.WARNING):
         await client.exchange_code(entra_application(), "one", VERIFIER)

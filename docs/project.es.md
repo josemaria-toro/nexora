@@ -110,6 +110,7 @@ classDiagram
     class BaseCache {
         <<abstract>>
         +add(key, value, ttl) None
+        +set(key, value, ttl) None
         +get(key, expected_type) T
         +remove(key) None
     }
@@ -294,12 +295,18 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Componente `nexora.diagnostics`: actividades W3C Trace Context (`Activity`, `ActivityContext`, `ActivityTraceFlags`) con una actividad actual por contexto de ejecución.
 - Componente `nexora.cryptography`: el contrato `BaseCipher` y el cifrador AES-256-GCM (`Aes256GcmCipher`).
 - Componente `nexora.cache`: el contrato `BaseCache` y una caché en memoria (`InMemoryCache`) con caducidad y limpieza en segundo plano.
+- `nexora.cache`: `BaseCache.set` (y `InMemoryCache.set`) guarda un valor bajo una clave reemplazando el elemento existente, aplicando la comprobación de capacidad solo a las claves nuevas. Las implementaciones de `BaseCache` de terceros deben implementar ahora `set`.
 - Componente `nexora.persistence`: acceso a base de datos sobre SQLAlchemy (`Database`, `UnitOfWork`), `BaseModel`, `BaseRepository` y paginación (`Page`).
 - Componente `nexora.logging`: loggers de consola y de fichero plano (`ConsoleLogger`, `FlatFileLogger`) con rotación por tamaño y contexto de traza.
 - Componente `nexora.configuration`: proveedor de configuración construido a partir de variables de entorno, ficheros JSON y base de datos, con secretos cifrados y lecturas tipadas.
 - Sesiones de `nexora.oauth`: sesiones en el servidor con cookie opaca (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), aplicaciones y sus repositorios.
 - Límite de logins de `nexora.oauth`: `SessionOptions.max_pending_logins_per_address` (por defecto 30, clave `oauth:session:maxPendingLoginsPerAddress`) limita los logins pendientes no caducados de una dirección de cliente; `GET /login` responde `429` `TOO_MANY_LOGINS` con `Retry-After`, y `SessionService.start_login` lanza el nuevo `RateLimitError` (código `rate_limit`) y registra un WARNING sin secretos. La comprobación no es atómica con la inserción, por lo que peticiones concurrentes pueden superar el límite por unas pocas, y no sustituye a un limitador de tasa delante del router.
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
+- `nexora.persistence`: concurrencia optimista opcional con `VersionedModel` (una columna `version`; `BaseRepository.update` lanza `ConflictError` cuando la `version` recibida está obsoleta o la fila cambió entretanto), y los campos opcionales de `DatabaseOptions` `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle` y `connect_timeout`, validados y pasados al motor.
+
+### Changed
+- `nexora.cache`: `InMemoryCache` mantiene una cota inferior de la caducidad más próxima y omite el recorrido de elementos caducados mientras ninguno pueda haber caducado, de modo que añadir a una caché llena de elementos vivos ya no recorre todos los elementos en cada llamada.
+- Login con Entra ID de `nexora.oauth`: las claves de firma se guardan en caché con un único `BaseCache.set`, de modo que una escritura en caché fallida ya no elimina las claves guardadas anteriormente.
 
 ### Fixed
 - `nexora.core`: `Convert` lanza solo `TypeCastError`, también para enteros por encima del rango de `float`, enteros de miles de dígitos y listas JSON muy anidadas; `to_float` y `to_decimal` rechazan `nan`, infinito y `sNaN`, y `to_integer` acepta solo texto formado por un signo opcional y dígitos ASCII.

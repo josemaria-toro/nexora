@@ -64,3 +64,54 @@ def test_the_connection_string_is_not_in_the_representation() -> None:
         assert "topsecret" not in text
         assert "payroll" not in text
         assert "db.internal.example" not in text
+
+
+def test_the_pool_and_timeout_values_default_to_none() -> None:
+    options = DatabaseOptions(SECRET_URL)
+
+    assert options.pool_size is None
+    assert options.max_overflow is None
+    assert options.pool_timeout is None
+    assert options.pool_recycle is None
+    assert options.connect_timeout is None
+
+
+def test_valid_pool_and_timeout_values_are_kept() -> None:
+    options = DatabaseOptions(
+        SECRET_URL,
+        pool_size=20,
+        max_overflow=0,
+        pool_timeout=2.5,
+        pool_recycle=1800,
+        connect_timeout=3,
+    )
+
+    assert (options.pool_size, options.max_overflow) == (20, 0)
+    assert (options.pool_timeout, options.pool_recycle) == (2.5, 1800)
+    assert options.connect_timeout == 3
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"pool_size": 0},
+        {"pool_size": True},
+        {"pool_size": 1.5},
+        {"max_overflow": -1},
+        {"pool_recycle": 0},
+        {"pool_timeout": 0},
+        {"pool_timeout": -1},
+        {"pool_timeout": float("nan")},
+        {"pool_timeout": float("inf")},
+        {"connect_timeout": 0},
+        {"connect_timeout": "5"},
+        {"connect_timeout": True},
+    ],
+)
+def test_invalid_pool_and_timeout_values_are_rejected(
+    values: dict[str, object],
+) -> None:
+    with pytest.raises(ConfigurationError) as error:
+        DatabaseOptions(SECRET_URL, **values)  # type: ignore[arg-type]
+
+    assert "topsecret" not in str(error.value)
