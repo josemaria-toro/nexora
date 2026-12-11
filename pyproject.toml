@@ -10,7 +10,7 @@ readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.12"
 dependencies = [
-    "cryptography>=44,<50",
+    "cryptography>=50,<51",
     "fastapi>=0.115,<1",
     "httpx>=0.27,<1",
     "PyJWT>=2.9,<3",
@@ -80,16 +80,16 @@ skip_empty = true
 root_packages = ["nexora"]
 
 [[tool.importlinter.contracts]]
-name = "Components only depend on lower components"
+name = "Components only depend on lower components"  # layers not yet present are optional
 type = "layers"
 layers = [
-    "nexora.oauth",
-    "nexora.configuration",
-    "nexora.logging",
-    "nexora.persistence",
-    "nexora.cache",
-    "nexora.cryptography",
-    "nexora.diagnostics",
-    "nexora.core",
+    "(nexora.oauth)",
+    "(nexora.configuration)",
+    "(nexora.logging)",
+    "(nexora.persistence)",
+    "(nexora.cache)",
+    "(nexora.cryptography)",
+    "(nexora.diagnostics)",
+    "(nexora.core)",
     "nexora.errors",
 ]
