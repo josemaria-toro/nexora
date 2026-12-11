@@ -24,7 +24,7 @@ class ActivityContext:
             that are not all zeros.
         trace_flags: The trace flags.
         trace_state: The ``tracestate`` text, carried unchanged and never
-            interpreted; ``None`` when there is none.
+            interpreted; ``None`` when there is none or it is not valid.
 
     Raises:
         TraceContextError: If an identifier is not valid.
@@ -33,6 +33,12 @@ class ActivityContext:
     MAX_TRACE_STATE_LENGTH: ClassVar[int] = 512
     _TRACE_ID: ClassVar[re.Pattern[str]] = re.compile(r"[0-9a-f]{32}")
     _SPAN_ID: ClassVar[re.Pattern[str]] = re.compile(r"[0-9a-f]{16}")
+    MAX_TRACE_STATE_MEMBERS: ClassVar[int] = 32
+    _TRACE_STATE_MEMBER: ClassVar[re.Pattern[str]] = re.compile(
+        r"(?:[a-z][a-z0-9_*/-]{0,255}"
+        r"|[a-z0-9][a-z0-9_*/-]{0,240}@[a-z][a-z0-9_*/-]{0,13})"
+        r"=[\x20-\x2b\x2d-\x3c\x3e-\x7e]{0,255}[\x21-\x2b\x2d-\x3c\x3e-\x7e]"
+    )
     _TRACEPARENT: ClassVar[re.Pattern[str]] = re.compile(
         r"(?P<version>[0-9a-f]{2})-(?P<trace_id>[0-9a-f]{32})"
         r"-(?P<span_id>[0-9a-f]{16})-(?P<flags>[0-9a-f]{2})(?P<rest>-.*)?"
@@ -56,7 +62,8 @@ class ActivityContext:
         Version ``00`` must have exactly four fields; a later version up to ``fe``
         is read from its first four fields, ignoring what follows; ``ff`` is not
         valid. Only the recorded bit of the flags is kept. A ``tracestate`` longer
-        than 512 characters is discarded.
+        than 512 characters, or that does not follow the W3C grammar (printable
+        ASCII ``key=value`` members, at most 32), is discarded.
 
         Args:
             traceparent: The value of the ``traceparent`` header.
@@ -78,11 +85,7 @@ class ActivityContext:
         flags = ActivityTraceFlags(
             int(match["flags"], 16) & ActivityTraceFlags.RECORDED
         )
-        state = (
-            tracestate
-            if tracestate and len(tracestate) <= cls.MAX_TRACE_STATE_LENGTH
-            else None
-        )
+        state = cls._valid_trace_state(tracestate)
         try:
             return cls(match["trace_id"], match["span_id"], flags, state)
         except TraceContextError:
@@ -117,3 +120,17 @@ class ActivityContext:
     def _invalid_header() -> TraceContextError:
         logger.warning("The traceparent header is not valid")
         return TraceContextError("The traceparent header is not valid")
+
+    @classmethod
+    def _valid_trace_state(cls, tracestate: str | None) -> str | None:
+        if not tracestate:
+            return None
+        if len(tracestate) <= cls.MAX_TRACE_STATE_LENGTH:
+            members = tracestate.split(",")
+            if len(members) <= cls.MAX_TRACE_STATE_MEMBERS and all(
+                cls._TRACE_STATE_MEMBER.fullmatch(member.strip(" \t"))
+                for member in members
+            ):
+                return tracestate
+        logger.warning("The tracestate header is not valid and is discarded")
+        return None

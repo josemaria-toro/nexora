@@ -122,8 +122,70 @@ def test_a_missing_or_empty_trace_state_is_none(state: str | None) -> None:
 
 
 def test_a_trace_state_over_the_limit_is_discarded() -> None:
-    assert ActivityContext.parse(HEADER, "a" * 512).trace_state == "a" * 512
-    assert ActivityContext.parse(HEADER, "a" * 513).trace_state is None
+    members = [f"k{i}=" + "v" * 167 for i in range(3)]
+    state = ",".join(members)
+    assert len(state) == 512
+    assert ActivityContext.parse(HEADER, state).trace_state == state
+    assert ActivityContext.parse(HEADER, state + "v").trace_state is None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "tenant@system=v1 , other=2",
+        "a=1,\tb=2\t",
+        "k=a b",
+        "k=" + "v" * 256,
+        "k" + "a" * 255 + "=1",
+        "t" * 241 + "@" + "s" * 14 + "=1",
+        "0tenant@system=1",
+        ",".join(f"k{i}=v" for i in range(32)),
+        "a_b-c*d/e=x",
+    ],
+)
+def test_a_trace_state_following_the_grammar_is_carried(state: str) -> None:
+    assert ActivityContext.parse(HEADER, state).trace_state == state
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        "vendor=ok\r\nInjected: 1",
+        "vendor=ok\nx=1",
+        "vendor=\x00",
+        "vendor=\x7f",
+        "vendor=caf\u00e9",
+        "ven\u00e9=1",
+        "vendor",
+        "vendor=",
+        "vendor=a=b",
+        "Vendor=1",
+        "1vendor=1",
+        "=1",
+        "a=1,,b=2",
+        "a=1,",
+        ",a=1",
+        "a=1;b=2",
+        "k" + "a" * 256 + "=1",
+        "k=" + "v" * 257,
+        "tenant@" + "s" * 15 + "=1",
+        "t" * 242 + "@system=1",
+        "tenant@1system=1",
+        "a@b@c=1",
+        ",".join(f"k{i}=v" for i in range(33)),
+    ],
+)
+def test_a_trace_state_breaking_the_grammar_is_discarded(state: str) -> None:
+    assert ActivityContext.parse(HEADER, state).trace_state is None
+
+
+def test_discarding_the_trace_state_does_not_log_its_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING"):
+        ActivityContext.parse(HEADER, "secret\r\nvalue")
+
+    assert "secret" not in caplog.text
 
 
 @pytest.mark.parametrize("header", INVALID_HEADERS)
