@@ -1,0 +1,27 @@
+name: Debt
+description: Register deferred functional or technical work (the only place where debt is recorded)
+title: "chore: "
+labels: ["debt"]
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind of debt
+      description: Functional debt is deferred business behavior or decisions; technical debt is deferred technical work.
+      options:
+        - Technical
+        - Functional
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What is deferred and why
+      description: Include the original question and the known options, if any.
+    validations:
+      required: true
+  - type: input
+    id: origin
+    attributes:
+      label: Origin
+      description: Name of the OpenSpec change where it arose, if any.
