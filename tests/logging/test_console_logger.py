@@ -396,3 +396,18 @@ def test_the_root_logger_is_used_by_default(streams: Streams) -> None:
     finally:
         root.handlers[:] = saved_handlers
         root.setLevel(saved_level)
+
+
+def test_characters_the_stream_cannot_encode_are_escaped(streams: Streams) -> None:
+    raw = io.BytesIO()
+    ascii_stream = io.TextIOWrapper(raw, encoding="ascii", errors="strict")
+    logger = ConsoleLogger(
+        ConsoleLoggerOptions(
+            stdout=ascii_stream, stderr=streams.err, format="{message}"
+        )
+    )
+
+    logger.emit(record("caf\u00e9 \udc80"))
+    ascii_stream.flush()
+
+    assert raw.getvalue() == b"caf\\xe9 \\udc80\n"
