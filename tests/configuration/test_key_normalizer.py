@@ -49,3 +49,16 @@ def test_a_segment_with_an_unsupported_character_is_an_error(raw: str) -> None:
 def test_a_trailing_newline_is_an_unsupported_character() -> None:
     with pytest.raises(ConfigurationError, match="only ASCII letters"):
         KeyNormalizer.normalize("secret\n")
+
+
+def test_normalising_is_traced_and_a_rejected_key_is_not_logged(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(ConfigurationError):
+        KeyNormalizer.normalize("Session:bad key")
+
+    levels = [record.levelno for record in caplog.records]
+    assert levels == [logging.DEBUG, logging.WARNING]
+    assert "bad key" not in caplog.text

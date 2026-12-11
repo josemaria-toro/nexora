@@ -1,8 +1,11 @@
+import logging
 from dataclasses import dataclass
 from typing import Self
 
 from nexora.configuration import BaseConfigurationProvider
 from nexora.errors import ConfigurationError, NotFoundError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -43,8 +46,10 @@ class OAuthSessionMiddlewareOptions:
         Raises:
             ConfigurationError: If a path is not valid.
         """
+        logger.debug("Reading the session middleware options")
         try:
             text = provider.get_value("oauth:middleware:exemptPaths")
         except NotFoundError:
+            logger.warning("Using the default: key=oauth:middleware:exemptPaths")
             return cls()
         return cls(tuple(item.strip() for item in text.split(",") if item.strip()))

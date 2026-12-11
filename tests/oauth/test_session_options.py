@@ -1,3 +1,4 @@
+import logging
 from dataclasses import FrozenInstanceError
 from datetime import timedelta
 
@@ -141,3 +142,19 @@ async def test_it_reads_the_limit_of_pending_logins_from_the_configuration() -> 
     options = SessionOptions.from_configuration(provider)
 
     assert options.max_pending_logins_per_address == 5
+
+
+def test_a_missing_key_logs_a_warning_with_the_key_and_no_value(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    from tests.fakes.fake_configuration_provider import FakeConfigurationProvider
+
+    provider = FakeConfigurationProvider({"oauth:session:cookieName": "sid"})
+
+    with caplog.at_level(logging.DEBUG, logger="nexora.oauth.options"):
+        SessionOptions.from_configuration(provider)
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert "Using the default: key=oauth:session:idleTimeoutSeconds" in warnings
+    assert not any("cookieName" in message for message in warnings)
+    assert any(r.levelno == logging.DEBUG for r in caplog.records)

@@ -164,3 +164,21 @@ def test_to_decimal_rejects_a_huge_integer() -> None:
 def test_to_integer_rejects_huge_text() -> None:
     with pytest.raises(TypeCastError):
         Convert.to_integer("1" * 5000)
+
+
+def test_each_scalar_conversion_is_traced_without_the_value(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    with caplog.at_level(logging.DEBUG):
+        Convert.to_boolean("true")
+        Convert.to_integer("424242")
+        Convert.to_string("recognisable-value")
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert messages == [
+        "Converting to boolean",
+        "Converting to integer",
+        "Converting to string",
+    ]

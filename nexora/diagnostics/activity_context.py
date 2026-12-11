@@ -87,9 +87,16 @@ class ActivityContext:
         )
         state = cls._valid_trace_state(tracestate)
         try:
-            return cls(match["trace_id"], match["span_id"], flags, state)
+            context = cls(match["trace_id"], match["span_id"], flags, state)
         except TraceContextError:
             raise cls._invalid_header() from None
+        logger.debug(
+            "Parsed traceparent: trace_id=%s span_id=%s version=%s",
+            context.trace_id,
+            context.span_id,
+            version,
+        )
+        return context
 
     def to_traceparent(self) -> str:
         """Write the context as the value of a ``traceparent`` header.

@@ -1,8 +1,11 @@
+import logging
 from dataclasses import dataclass
 from typing import Self
 
 from nexora.configuration import BaseConfigurationProvider
 from nexora.errors import ConfigurationError, NotFoundError
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -45,13 +48,16 @@ class OAuthRouterOptions:
         Raises:
             ConfigurationError: If the resulting options are not valid.
         """
+        logger.debug("Reading the OAuth router options")
         defaults = cls()
         try:
             prefix = provider.get_value("oauth:router:prefix")
         except NotFoundError:
+            logger.warning("Using the default: key=oauth:router:prefix")
             prefix = defaults.prefix
         try:
             behind_proxy = provider.get_value("oauth:router:behindProxy", bool)
         except NotFoundError:
+            logger.warning("Using the default: key=oauth:router:behindProxy")
             behind_proxy = defaults.behind_proxy
         return cls(prefix=prefix, behind_proxy=behind_proxy)

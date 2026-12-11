@@ -1,7 +1,11 @@
+import logging
+
 from sqlalchemy import select
 
 from nexora.oauth.models.application_model import ApplicationModel
 from nexora.persistence import BaseRepository
+
+logger = logging.getLogger(__name__)
 
 
 class ApplicationsRepository(BaseRepository[ApplicationModel]):
@@ -19,4 +23,8 @@ class ApplicationsRepository(BaseRepository[ApplicationModel]):
         statement = select(ApplicationModel).where(
             ApplicationModel.client_id == client_id
         )
-        return await self._session.scalar(statement)
+        application = await self._session.scalar(statement)
+        logger.debug(
+            "Application looked up by client: found=%s", application is not None
+        )
+        return application
