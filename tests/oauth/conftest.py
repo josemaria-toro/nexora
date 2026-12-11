@@ -1,19 +1,22 @@
 import base64
 import secrets
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import cast
 
 import pytest
 from sqlalchemy import Table
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from nexora.cache import InMemoryCache, InMemoryCacheOptions
 from nexora.cryptography import Aes256GcmCipher, Aes256GcmCipherOptions
 from nexora.oauth import (
     ApplicationDomainModel,
     ApplicationDomainsRepository,
     ApplicationModel,
     ApplicationsRepository,
+    EntraIdClient,
+    EntraIdOptions,
     SessionModel,
     SessionOptions,
     SessionService,
@@ -21,7 +24,9 @@ from nexora.oauth import (
 )
 from nexora.persistence import Database
 from tests.database import BACKENDS, open_database
+from tests.fakes.fake_configuration_provider import FakeConfigurationProvider
 from tests.fakes.fake_utc_clock import FakeUtcClock
+from tests.oauth.fake_entra_id import AUTHORITY, CLIENT_ID, TENANT, FakeEntraId
 
 CLIENT_SECRET = "recognisable-client-secret"
 
@@ -100,3 +105,48 @@ def application(
         scopes="openid profile",
         error_url="https://app.example.com/error",
     )
+
+
+@pytest.fixture
+def entra() -> FakeEntraId:
+    return FakeEntraId()
+
+
+@pytest.fixture
+async def entra_client(
+    entra: FakeEntraId,
+) -> AsyncIterator[tuple[EntraIdClient, FakeEntraId, list[float]]]:
+    """The client over the fake EntraID, with a controllable monotonic clock."""
+    now = [1000.0]
+    cache = InMemoryCache(
+        InMemoryCacheOptions(
+            max_items=10,
+            default_ttl=timedelta(hours=1),
+            cleanup_interval=timedelta(hours=1),
+        ),
+        lambda: now[0],
+    )
+    http = entra.client()
+    client = EntraIdClient(
+        EntraIdOptions(
+            redirect_uri="https://api.example.test/api/v1/oauth/callback",
+            authority=AUTHORITY,
+        ),
+        http,
+        FakeConfigurationProvider(secrets={"oauth:app1:clientSecret": CLIENT_SECRET}),
+        cache,
+        lambda: now[0],
+    )
+    yield client, entra, now
+    await http.aclose()
+
+
+def entra_application(
+    tenant_id: str = TENANT, scopes: str = "openid profile offline_access"
+) -> ApplicationModel:
+    """An application of the tests that authenticates against the fake EntraID."""
+    model = application(CLIENT_ID)
+    model.tenant_id = tenant_id
+    model.scopes = scopes
+    model.client_secret_key = "oauth:app1:clientSecret"
+    return model
