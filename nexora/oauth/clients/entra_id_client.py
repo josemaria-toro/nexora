@@ -45,6 +45,10 @@ class EntraIdClient(BaseIdentityProviderClient):
     once per ``MIN_REFETCH_INTERVAL``, when a token names an unknown key. The cache is
     only an optimization: its failures never fail the validation.
 
+    The email of the user is the ``email`` claim, which the provider does not verify:
+    it is informational and the subject is the only stable identifier. A token
+    lifetime above ``MAX_TOKEN_LIFETIME`` is rejected as an unexpected response.
+
     The errors have fixed messages: tokens, codes, secrets and the responses of the
     provider never appear in an error, a log record or a representation.
 
@@ -58,6 +62,7 @@ class EntraIdClient(BaseIdentityProviderClient):
     """
 
     MIN_REFETCH_INTERVAL: ClassVar[float] = 30.0
+    MAX_TOKEN_LIFETIME: ClassVar[timedelta] = timedelta(hours=24)
     _TENANT: ClassVar[re.Pattern[str]] = re.compile(
         r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
     )
@@ -126,7 +131,7 @@ class EntraIdClient(BaseIdentityProviderClient):
         if not isinstance(subject, str) or not subject:
             raise AuthenticationError("The identity token is not valid")
         name = claims.get("name")
-        email = claims.get("email") or claims.get("preferred_username")
+        email = claims.get("email")
         nonce = claims.get("nonce")
         return LoginResult(
             tokens=tokens,
@@ -266,15 +271,20 @@ class EntraIdClient(BaseIdentityProviderClient):
         access = body.get("access_token")
         expires_in = body.get("expires_in")
         try:
-            lifetime = timedelta(seconds=int(expires_in))  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+            seconds = int(expires_in)  # type: ignore[arg-type]
+        except (TypeError, ValueError, OverflowError):
             raise IdentityProviderError(
                 "The identity provider gave an unexpected response"
             ) from None
-        if not isinstance(access, str) or not access or lifetime <= timedelta(0):
+        if (
+            not isinstance(access, str)
+            or not access
+            or not 0 < seconds <= EntraIdClient.MAX_TOKEN_LIFETIME.total_seconds()
+        ):
             raise IdentityProviderError(
                 "The identity provider gave an unexpected response"
             )
+        lifetime = timedelta(seconds=seconds)
         refresh = body.get("refresh_token")
         return IdentityTokens(
             access_token=access,

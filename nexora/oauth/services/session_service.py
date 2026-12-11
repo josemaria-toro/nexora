@@ -92,8 +92,13 @@ class SessionService:
             absolute_expires_at=absolute,
             now=now,
         )
-        logger.debug("Session activated: id=%s", session.id)
+        logger.info("Session activated: id=%s subject=%s", session.id, subject)
         return cookie_value
+
+    def access_token_expires_at(self, session: SessionModel) -> datetime | None:
+        """Return the expiration of the access token of a session, in UTC."""
+        expires_at = session.access_token_expires_at
+        return None if expires_at is None else self._aware(expires_at)
 
     def access_token(self, session: SessionModel) -> str | None:
         """Return the decrypted access token of an active session."""
@@ -125,8 +130,11 @@ class SessionService:
             The number of sessions deleted.
         """
         count = await self._sessions.delete_by_subject(application_id, subject)
-        logger.debug(
-            "User sessions closed: application_id=%s count=%s", application_id, count
+        logger.info(
+            "User sessions closed: application_id=%s subject=%s count=%s",
+            application_id,
+            subject,
+            count,
         )
         return count
 

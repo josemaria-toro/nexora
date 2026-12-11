@@ -17,14 +17,16 @@ class SessionOptions:
         login_timeout: The time a login in progress can last.
         refresh_window: How long before the expiration of the access token it is
             refreshed.
-        activity_interval: The minimum time between two extensions of a session.
+        activity_interval: The minimum time between two extensions of a session; at
+            most half of the idle timeout, so that the idle expiration slides.
         cookie_name: The name of the session cookie.
         cookie_secure: Whether the cookie is only sent over HTTPS.
         cookie_same_site: The ``SameSite`` attribute of the cookie.
 
     Raises:
         ConfigurationError: If a duration is not positive or the idle timeout is
-            longer than the absolute one.
+            longer than the absolute one, or the activity interval is longer than
+            half of the idle one.
     """
 
     idle_timeout: timedelta = timedelta(minutes=30)
@@ -49,6 +51,10 @@ class SessionOptions:
         if self.idle_timeout > self.absolute_timeout:
             raise ConfigurationError(
                 "The idle timeout cannot be longer than the absolute timeout"
+            )
+        if self.activity_interval * 2 > self.idle_timeout:
+            raise ConfigurationError(
+                "The activity interval cannot be longer than half the idle timeout"
             )
         if not self.cookie_name:
             raise ConfigurationError("The cookie name cannot be empty")

@@ -2,6 +2,7 @@ import logging
 from collections.abc import Callable
 from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from uuid import UUID
 
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -80,6 +81,7 @@ class OAuthEntraIDRouter(APIRouter):
         client_id: str | None = Query(default=None, alias="clientId"),
         redirect_url: str | None = Query(default=None, alias="redirectUrl"),
     ) -> Response:
+        logger.debug("Login requested")
         try:
             async with UnitOfWork(self._database) as unit:
                 applications, domains, service = self._parts(unit)
@@ -89,12 +91,14 @@ class OAuthEntraIDRouter(APIRouter):
                     else None
                 )
                 if application is None or not application.is_enabled:
-                    return self._bad_request(OAuthErrorCode.INVALID_CLIENT)
+                    return self._reject(request, OAuthErrorCode.INVALID_CLIENT)
                 normalized = self._normalize(redirect_url)
                 if normalized is None or not await domains.exists(
                     application.id, self._origin(normalized)
                 ):
-                    return self._bad_request(OAuthErrorCode.INVALID_REDIRECT_URL)
+                    return self._reject(
+                        request, OAuthErrorCode.INVALID_REDIRECT_URL, application.id
+                    )
                 start = await service.start_login(
                     application.id, normalized, self._client_address(request)
                 )
@@ -122,6 +126,7 @@ class OAuthEntraIDRouter(APIRouter):
         state: str | None = Query(default=None),
         error: str | None = Query(default=None),
     ) -> Response:
+        logger.debug("Login callback received")
         response = await self._complete_login(request, code, state, error)
         response.delete_cookie(
             _BINDING_COOKIE,
@@ -140,27 +145,39 @@ class OAuthEntraIDRouter(APIRouter):
         error: str | None,
     ) -> Response:
         if not state:
-            return self._bad_request(OAuthErrorCode.INVALID_STATE)
+            return self._reject(request, OAuthErrorCode.INVALID_STATE)
         try:
             async with UnitOfWork(self._database) as unit:
                 applications, _, service = self._parts(unit)
                 pending = await service.find_pending(state)
                 if pending is None:
-                    return self._bad_request(OAuthErrorCode.INVALID_STATE)
+                    return self._reject(request, OAuthErrorCode.INVALID_STATE)
                 if not service.binding_matches(
                     pending, request.cookies.get(_BINDING_COOKIE)
                 ):
-                    return self._bad_request(OAuthErrorCode.INVALID_STATE)
+                    return self._reject(
+                        request, OAuthErrorCode.INVALID_STATE, pending.application_id
+                    )
                 application = await applications.select(pending.application_id)
+                if not application.is_enabled:
+                    await service.invalidate(pending)
+                    self._log_rejection(
+                        request, OAuthErrorCode.INVALID_CLIENT, application.id
+                    )
+                    return self._redirect_error(
+                        application, OAuthErrorCode.INVALID_CLIENT
+                    )
                 verifier = service.code_verifier(pending)
                 redirect_url = pending.redirect_url
         except Exception as failure:
             return self._internal_error("callback", failure)
         if error is not None:
-            return await self._fail(application, state, OAuthErrorCode.ACCESS_DENIED)
+            return await self._fail(
+                request, application, state, OAuthErrorCode.ACCESS_DENIED
+            )
         if not code or verifier is None:
             return await self._fail(
-                application, state, OAuthErrorCode.TOKEN_EXCHANGE_FAILED
+                request, application, state, OAuthErrorCode.TOKEN_EXCHANGE_FAILED
             )
         try:
             result = await self._client.exchange_code(application, code, verifier)
@@ -169,12 +186,18 @@ class OAuthEntraIDRouter(APIRouter):
                 pending = await service.find_pending(state)
                 if pending is None:
                     return await self._fail(
-                        application, state, OAuthErrorCode.TOKEN_EXCHANGE_FAILED
+                        request,
+                        application,
+                        state,
+                        OAuthErrorCode.TOKEN_EXCHANGE_FAILED,
                     )
                 if result.nonce is None or not service.nonce_matches(
                     pending, result.nonce
                 ):
                     await service.invalidate(pending)
+                    self._log_rejection(
+                        request, OAuthErrorCode.INVALID_TOKEN, application.id
+                    )
                     cookie = None
                 else:
                     cookie = await service.activate(
@@ -187,14 +210,18 @@ class OAuthEntraIDRouter(APIRouter):
                         access_token_lifetime=result.tokens.lifetime,
                     )
         except IdentityProviderError:
-            return await self._fail(application, state, OAuthErrorCode.IDP_UNAVAILABLE)
+            return await self._fail(
+                request, application, state, OAuthErrorCode.IDP_UNAVAILABLE
+            )
         except AuthenticationError:
             return await self._fail(
-                application, state, OAuthErrorCode.TOKEN_EXCHANGE_FAILED
+                request, application, state, OAuthErrorCode.TOKEN_EXCHANGE_FAILED
             )
         except Exception as failure:
             logger.error("OAuth callback failed: %s", type(failure).__name__)
-            return await self._fail(application, state, OAuthErrorCode.INTERNAL_ERROR)
+            return await self._fail(
+                request, application, state, OAuthErrorCode.INTERNAL_ERROR
+            )
         if cookie is None:
             return self._redirect_error(application, OAuthErrorCode.INVALID_TOKEN)
         response = RedirectResponse(
@@ -212,6 +239,7 @@ class OAuthEntraIDRouter(APIRouter):
         return self._finish(response)
 
     async def _logout(self, request: Request) -> Response:
+        logger.debug("Logout requested")
         value = request.cookies.get(self._session_options.cookie_name)
         try:
             if value:
@@ -219,6 +247,12 @@ class OAuthEntraIDRouter(APIRouter):
                     _, _, service = self._parts(unit)
                     session = await service.authenticate(value)
                     if session is not None and session.subject is not None:
+                        logger.info(
+                            "Logout: id=%s application_id=%s subject=%s",
+                            session.id,
+                            session.application_id,
+                            session.subject,
+                        )
                         await service.close_user_sessions(
                             session.application_id, session.subject
                         )
@@ -235,8 +269,13 @@ class OAuthEntraIDRouter(APIRouter):
         return self._finish(response)
 
     async def _fail(
-        self, application: ApplicationModel, state: str, code: OAuthErrorCode
+        self,
+        request: Request,
+        application: ApplicationModel,
+        state: str,
+        code: OAuthErrorCode,
     ) -> Response:
+        self._log_rejection(request, code, application.id)
         try:
             async with UnitOfWork(self._database) as unit:
                 _, _, service = self._parts(unit)
@@ -277,6 +316,24 @@ class OAuthEntraIDRouter(APIRouter):
             if last:
                 return last
         return request.client.host if request.client else "unknown"
+
+    def _reject(
+        self, request: Request, code: OAuthErrorCode, application_id: UUID | None = None
+    ) -> Response:
+        """Log a rejected request and answer ``400`` with its error code."""
+        self._log_rejection(request, code, application_id)
+        return self._bad_request(code)
+
+    def _log_rejection(
+        self, request: Request, code: OAuthErrorCode, application_id: UUID | None
+    ) -> None:
+        """Warn about a rejected login without state, code, cookies or tokens."""
+        logger.warning(
+            "OAuth login rejected: code=%s application_id=%s client=%r",
+            code.value,
+            application_id,
+            self._client_address(request),
+        )
 
     def _bad_request(self, code: OAuthErrorCode) -> Response:
         return self._finish(JSONResponse({"errorCode": code.value}, status_code=400))

@@ -285,6 +285,37 @@ async def test_a_session_of_a_disabled_application_is_refused(
     assert response.json() == {"errorCode": "UNAUTHENTICATED"}
 
 
+async def test_a_rejected_request_is_logged_as_a_warning_without_the_cookie(
+    http: httpx.AsyncClient,
+    database: Database,
+    cipher: Aes256GcmCipher,
+    options: SessionOptions,
+    clock: FakeUtcClock,
+    applications: dict[str, UUID],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    value = await make_session(
+        database, cipher, options, clock, applications["enabled"]
+    )
+    with caplog.at_level(logging.WARNING):
+        await http.get("/private")
+        with_cookie(http, "unknown-cookie-value")
+        await http.get("/private")
+        with_cookie(
+            http,
+            await make_session(
+                database, cipher, options, clock, applications["disabled"]
+            ),
+        )
+        await http.get("/private")
+
+    warnings = [r.getMessage() for r in caplog.records]
+    assert len(warnings) == 3
+    assert "application" in warnings[1] and "disabled" in warnings[1]
+    assert "unknown-cookie-value" not in caplog.text
+    assert value not in caplog.text
+
+
 async def test_a_failure_of_the_database_is_an_internal_error(
     http: httpx.AsyncClient,
     database: Database,
@@ -496,6 +527,79 @@ async def test_a_session_without_a_refresh_token_is_not_refreshed(
 
     assert response.json()["token"] == CURRENT_TOKEN
     assert idp.refreshes == []
+
+
+async def test_an_access_token_that_cannot_be_refreshed_shows_its_expiration(
+    database: Database,
+    cipher: Aes256GcmCipher,
+    options: SessionOptions,
+    clock: FakeUtcClock,
+    idp: FakeIdentityProviderClient,
+    probe: Probe,
+    applications: dict[str, UUID],
+) -> None:
+    seen: list[UserSession] = []
+    app = build_app(database, cipher, idp, options, clock, probe)
+
+    @app.get("/who")
+    async def who(request: Request) -> dict[str, bool]:
+        seen.append(UserSession.of(request))
+        return {}
+
+    cookie = await make_session(
+        database,
+        cipher,
+        options,
+        clock,
+        applications["enabled"],
+        lifetime=timedelta(minutes=1),
+        refresh_token=None,
+    )
+    clock.advance(timedelta(minutes=2))
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://api.test") as c:
+        c.cookies.set(COOKIE, cookie)
+        response = await c.get("/who")
+
+    assert response.status_code == 200
+    (user,) = seen
+    assert user.access_token_expires_at is not None
+    assert user.access_token_expires_at < clock()
+
+
+async def test_a_refreshed_token_carries_its_new_expiration(
+    database: Database,
+    cipher: Aes256GcmCipher,
+    options: SessionOptions,
+    clock: FakeUtcClock,
+    idp: FakeIdentityProviderClient,
+    probe: Probe,
+    applications: dict[str, UUID],
+) -> None:
+    seen: list[UserSession] = []
+    app = build_app(database, cipher, idp, options, clock, probe)
+
+    @app.get("/who")
+    async def who(request: Request) -> dict[str, bool]:
+        seen.append(UserSession.of(request))
+        return {}
+
+    cookie = await make_session(
+        database,
+        cipher,
+        options,
+        clock,
+        applications["enabled"],
+        lifetime=timedelta(minutes=1),
+    )
+    transport = httpx.ASGITransport(app)
+    async with httpx.AsyncClient(transport=transport, base_url="https://api.test") as c:
+        c.cookies.set(COOKIE, cookie)
+        await c.get("/who")
+
+    (user,) = seen
+    assert user.access_token == NEW_ACCESS_TOKEN
+    assert user.access_token_expires_at == clock() + idp.refresh_lifetime
 
 
 async def test_a_token_refreshed_by_another_request_is_not_refreshed_again(
