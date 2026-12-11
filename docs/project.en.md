@@ -297,5 +297,6 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.logging` component: console and flat-file loggers (`ConsoleLogger`, `FlatFileLogger`) with size-based rotation and trace context.
 - `nexora.configuration` component: configuration provider built from environment variables, JSON files and the database, with encrypted secrets and typed reads.
 - `nexora.oauth` sessions: server-side sessions with an opaque cookie (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), applications and their repositories.
+- `nexora.oauth` Entra ID login: identity provider client (`EntraIdClient`) and the login, callback and logout router (`OAuthEntraIDRouter`).
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
