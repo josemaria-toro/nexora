@@ -288,5 +288,7 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 
 ### Added
 - Initial project structure: guides, OpenSpec configuration, issue forms and packaging.
+- `nexora.errors` component: the `BaseError` root and the common, argument, cryptography, identity provider and trace context errors.
+- `nexora.core` component: value conversion (`Convert`) and time-ordered UUID version 7 generation (`IdentifierGenerator`).
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
