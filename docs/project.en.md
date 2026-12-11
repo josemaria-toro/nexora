@@ -306,5 +306,6 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.oauth` login: the pending login is bound to the browser that started it through a short-lived `HttpOnly` cookie scoped to the callback path; the callback rejects, with `INVALID_STATE`, a request that does not carry the matching value.
 - `nexora.logging`: control characters, U+2028, U+2029 and lone surrogates are escaped in the message and the logger name, and the traceback and stack of a record are escaped and indented, so a record always stays one logical entry.
 - `nexora.configuration`: `ConfigurationBuilder.build` fails with `ConfigurationError` (naming the keys, never the values) when encrypted entries exist and there is no cipher; a secret JSON file rejects values that are not text; `get_secret` raises `NotFoundError` only for an absent key and `ConfigurationError` for a non-secret key, a missing cipher or a decryption failure.
+- `nexora.configuration`: JSON files accept a leading UTF-8 byte order mark and reject duplicate object names and `NaN`/`Infinity`; `KeyNormalizer` rejects segments with characters other than ASCII letters, digits and `_` instead of silently dropping them; an environment prefix matches only on a name boundary (`APP` loads `APP_X` but not `APPDATA`).
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop

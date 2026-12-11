@@ -139,3 +139,36 @@ async def test_a_secret_file_rejects_values_that_are_not_text(
     assert "'pin'" in str(caught.value)
     assert value not in str(caught.value)
     assert value not in caplog.text
+
+
+async def test_a_leading_byte_order_mark_is_ignored(tmp_path: Path) -> None:
+    path = tmp_path / "a.json"
+    path.write_bytes(b"\xef\xbb\xbf" + b'{"a": 1}')
+
+    entries = await JsonFileSource(str(path)).load()
+
+    assert [(e.key, e.value) for e in entries] == [("a", 1)]
+
+
+@pytest.mark.parametrize(
+    "content",
+    ['{"a": "x", "a": "recognisable-value"}', '{"o": {"b": 1, "b": 2}}'],
+)
+async def test_duplicate_names_are_an_error(
+    tmp_path: Path, content: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    source = JsonFileSource(write(tmp_path / "a.json", content))
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(ConfigurationError) as caught:
+        await source.load()
+
+    assert "repeats a name" in str(caught.value)
+    assert "recognisable-value" not in str(caught.value) + caplog.text
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+async def test_non_finite_numbers_are_an_error(tmp_path: Path, constant: str) -> None:
+    source = JsonFileSource(write(tmp_path / "a.json", f'{{"timeout": {constant}}}'))
+
+    with pytest.raises(ConfigurationError, match="NaN or Infinity"):
+        await source.load()

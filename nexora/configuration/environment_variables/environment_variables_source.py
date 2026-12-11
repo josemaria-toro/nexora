@@ -22,7 +22,8 @@ class EnvironmentVariablesSource(BaseSource):
     loaded.
 
     Args:
-        prefix: Only variables whose name starts with it (case sensitive) are loaded.
+        prefix: Only variables whose name starts with it (case sensitive) and
+            continues with ``_`` (or whose prefix ends with ``_``) are loaded.
         environ: The environment variables.
 
     Raises:
@@ -53,7 +54,7 @@ class EnvironmentVariablesSource(BaseSource):
         """
         entries: list[Entry] = []
         for variable, value in self._environ.items():
-            if variable == MASTER_KEY_VARIABLE or not variable.startswith(self._prefix):
+            if variable == MASTER_KEY_VARIABLE or not self._belongs(variable):
                 continue
             remainder = variable[len(self._prefix) :].lstrip("_")
             if not remainder:
@@ -69,3 +70,10 @@ class EnvironmentVariablesSource(BaseSource):
             entries.append(Entry(key, value, False, self.name))
         logger.debug("Loaded %d entries from the %s", len(entries), self.name)
         return entries
+
+    def _belongs(self, variable: str) -> bool:
+        if not variable.startswith(self._prefix):
+            return False
+        return self._prefix.endswith("_") or variable[len(self._prefix) :].startswith(
+            "_"
+        )
