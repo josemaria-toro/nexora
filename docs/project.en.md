@@ -7,8 +7,8 @@
 | Project | nexora |
 | Owner | José María Toro |
 | Repository | https://github.com/josemaria-toro/nexora |
-| Status | In development |
-| Latest version | None published yet |
+| Status | Released |
+| Latest version | 1.0.0 |
 | Last updated | 2026-12-11 |
 
 ## 1. Context and goals
@@ -311,6 +311,8 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-11
+
 ### Added
 - Initial project structure: guides, OpenSpec configuration, issue forms and packaging.
 - `nexora.errors` component: the `BaseError` root and the common, argument, cryptography, identity provider and trace context errors.
@@ -357,4 +359,5 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.oauth` sessions: `SessionOptions` raises `ConfigurationError` when the cookie name has the `__Host-` or `__Secure-` prefix and `cookie_secure` is false (browsers discard such a cookie, which caused a silent login loop); for local HTTP development use a name without the prefix and `oauth:session:cookieSecure=false`.
 - `nexora.logging`: `FlatFileLogger` keeps working after a failed reopen during rotation: the error goes to `handleError`, the file is reopened on the next record until it succeeds (also with `non_blocking`), and after a failed rename the size count restarts so the rotation is not retried on every record.
 
-[Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
+[Unreleased]: https://github.com/josemaria-toro/nexora/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/josemaria-toro/nexora/releases/tag/v1.0.0

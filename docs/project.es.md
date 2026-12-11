@@ -7,8 +7,8 @@
 | Proyecto | nexora |
 | Responsable | José María Toro |
 | Repositorio | https://github.com/josemaria-toro/nexora |
-| Estado | En desarrollo |
-| Última versión | Ninguna publicada todavía |
+| Estado | Publicado |
+| Última versión | 1.0.0 |
 | Última actualización | 2026-12-11 |
 
 ## 1. Contexto y objetivos
@@ -311,6 +311,8 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-11
+
 ### Added
 - Estructura inicial del proyecto: guías, configuración de OpenSpec, formularios de issues y empaquetado.
 - Componente `nexora.errors`: la raíz `BaseError` y los errores comunes, de argumentos, de criptografía, del proveedor de identidad y del contexto de traza.
@@ -357,4 +359,5 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - `nexora.oauth` sesiones: `SessionOptions` lanza `ConfigurationError` cuando el nombre de la cookie tiene el prefijo `__Host-` o `__Secure-` y `cookie_secure` es falso (los navegadores descartan esa cookie, lo que causaba un bucle de login silencioso); para desarrollo local con HTTP usar un nombre sin prefijo y `oauth:session:cookieSecure=false`.
 - `nexora.logging`: `FlatFileLogger` sigue funcionando tras fallar la reapertura durante la rotación: el error va a `handleError`, el fichero se reabre con el siguiente registro hasta lograrlo (también con `non_blocking`) y, tras fallar el renombrado, el contador de tamaño se reinicia para no reintentar la rotación en cada registro.
 
-[Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
+[Unreleased]: https://github.com/josemaria-toro/nexora/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/josemaria-toro/nexora/releases/tag/v1.0.0
