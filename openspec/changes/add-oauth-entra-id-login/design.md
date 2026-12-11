@@ -11,6 +11,7 @@ This change covers the provider-specific half of `nexora.oauth`: talking to Entr
 - Signing keys are cached in a `BaseCache` per tenant and refetched at most once per `MIN_REFETCH_INTERVAL` (30 s, monotonic clock injectable) when a `kid` is unknown.
 - Client secrets are not stored: the application holds a configuration key read with `get_secret`.
 - The router is an `APIRouter` subclass; every step uses a short `UnitOfWork` and none is open while calling the provider. The redirect URL is normalized and its origin checked against `ApplicationDomainsRepository`, which prevents open redirects.
+- The `error_url` of an application comes from the configuration (trusted) and is assumed correct, so the callback redirects to it without checking its origin against the application domains.
 - Every router answer carries `Cache-Control: no-store`; failures after the callback identify the application are redirects to its `error_url`, earlier ones are `400` JSON.
 - Options are frozen dataclasses validated in `__post_init__` with `from_configuration` readers.
 - Deltas: 10 (within the limit of 10).

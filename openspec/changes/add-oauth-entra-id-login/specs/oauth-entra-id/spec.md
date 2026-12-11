@@ -1,10 +1,22 @@
 ## ADDED Requirements
 ### Requirement: Entra ID options
-`EntraIdOptions` SHALL require a `redirect_uri` that uses `https` (`http` only for `localhost`), an `authority` that uses `https` (default `https://login.microsoftonline.com`), and positive `request_timeout` (10 s), `clock_skew` (60 s) and `keys_cache_ttl` (1 h), and MUST raise `ConfigurationError` otherwise. `from_configuration` SHALL read `oauth:entra:redirectUri` (required), `authority` and the `...Seconds` keys, keeping the default of missing optional keys.
+`EntraIdOptions` SHALL require a `redirect_uri` that uses `https` (`http` only for `localhost`), an `authority` that uses `https` (default `https://login.microsoftonline.com`), and positive `request_timeout` (10 s), `clock_skew` (60 s) and `keys_cache_ttl` (1 h), and MUST raise `ConfigurationError` otherwise. `from_configuration` SHALL read `oauth:entra:redirectUri` (required), `authority` and the `...Seconds` keys, defaulting the other keys.
 
 #### Scenario: Insecure redirect URI
 - **WHEN** `EntraIdOptions` is built with `http://example.com/callback`
 - **THEN** `ConfigurationError` is raised
+
+#### Scenario: Defaults and local HTTP
+- **WHEN** `EntraIdOptions` is built with only `http://localhost:8000/callback`
+- **THEN** it is accepted with the default authority and the default durations
+
+#### Scenario: Invalid authority or duration
+- **WHEN** the authority is empty or not `https`, or a duration is zero
+- **THEN** `ConfigurationError` is raised
+
+#### Scenario: Configuration read
+- **WHEN** `from_configuration` finds `redirectUri`, `authority` and `requestTimeoutSeconds` but no `clockSkewSeconds`
+- **THEN** the options carry those values and the default clock skew, and a value that fails validation raises `ConfigurationError`
 
 #### Scenario: Missing redirect URI in configuration
 - **WHEN** `from_configuration` finds no `oauth:entra:redirectUri`
@@ -19,7 +31,11 @@
 
 #### Scenario: Invalid tenant
 - **WHEN** the application tenant is `../evil`
-- **THEN** `ArgumentError` is raised
+- **THEN** `ArgumentError` is raised, also by `exchange_code` and `refresh`, and no HTTP request is made
+
+#### Scenario: Openid always requested
+- **WHEN** the application scopes are only `profile`
+- **THEN** the scope is `openid profile`
 
 ### Requirement: Code exchange and identity token validation
 `EntraIdClient.exchange_code` SHALL post the code, verifier and client secret to the tenant token endpoint without following redirects, validate the identity token and return a `LoginResult` with tokens, user (subject from `oid` or else `sub`) and nonce. It MUST raise `AuthenticationError` for a provider `400` or `401` or an invalid token, and `IdentityProviderError` when the provider fails or answers unexpectedly.
@@ -33,23 +49,23 @@
 - **THEN** `AuthenticationError` is raised
 
 #### Scenario: Provider unavailable
-- **WHEN** the HTTP call fails or the provider answers `500`
-- **THEN** `IdentityProviderError` is raised with a fixed message that contains no token, code or secret
+- **WHEN** the HTTP call fails or the provider answers a status other than success, `400` or `401` (such as `302`, `429` or `500`)
+- **THEN** `IdentityProviderError` is raised with a fixed message that contains no token, code, secret or provider text
 
 #### Scenario: Wrong algorithm or audience
-- **WHEN** the identity token uses `HS256` or has another audience
+- **WHEN** the identity token uses `HS256` or `none`, or has another audience
 - **THEN** `AuthenticationError` is raised
 
 #### Scenario: Subject and email fallbacks
 - **WHEN** the identity token has no `oid` and no `email`
-- **THEN** the subject is `sub` and the email is `preferred_username`
+- **THEN** the subject is `sub` and the email is `preferred_username`, with a missing refresh token left empty
 
 #### Scenario: Invalid token claims
-- **WHEN** the identity token has a wrong issuer, expired time, other `tid`, no `kid`, a bad signature or no subject
+- **WHEN** the identity token has a wrong issuer, an expired time beyond `clock_skew`, no `iat`, no `tid` or another one, no `kid`, a bad signature, is malformed or has no `oid` and no `sub`
 - **THEN** `AuthenticationError` is raised
 
 #### Scenario: Unexpected provider response
-- **WHEN** the body has no identity token, no access token or an invalid `expires_in`
+- **WHEN** the body is not a JSON object, has no identity token, no access token, or an `expires_in` that is missing, not a number or not positive
 - **THEN** `IdentityProviderError` is raised
 
 ### Requirement: Signing key cache
@@ -62,6 +78,18 @@
 #### Scenario: Key rotation
 - **WHEN** a token names a `kid` not in the cache and the minimum interval has elapsed
 - **THEN** the keys are fetched again and the token is validated with the new key
+
+#### Scenario: Unknown key after a fetch
+- **WHEN** a token names a `kid` that is not in the keys just fetched
+- **THEN** `AuthenticationError` is raised after that single fetch
+
+#### Scenario: Key fetch fails
+- **WHEN** the keys endpoint is unreachable, answers `500` or returns a body without a list of keys
+- **THEN** `IdentityProviderError` is raised
+
+#### Scenario: Unusable key
+- **WHEN** the key of the token cannot be loaded as a signing key
+- **THEN** `AuthenticationError` is raised
 
 #### Scenario: Refetch throttled
 - **WHEN** unknown `kid` tokens arrive repeatedly within the minimum interval
@@ -82,6 +110,10 @@
 - **WHEN** the provider answers `400` or `401`
 - **THEN** `AuthenticationError` is raised
 
+#### Scenario: Refresh provider failure
+- **WHEN** the provider answers `503`
+- **THEN** `IdentityProviderError` is raised
+
 ### Requirement: Router options
 `OAuthRouterOptions` SHALL define the route `prefix` (default `/api/v1/oauth`, which MUST start with `/` and not end with it, otherwise `ConfigurationError`) and `behind_proxy` (default false). `from_configuration` SHALL read `oauth:router:prefix` and `oauth:router:behindProxy`, keeping defaults for missing keys. With `behind_proxy` the client address SHALL be the last entry of `X-Forwarded-For`, else the address of the connection (or `unknown`).
 
@@ -89,9 +121,13 @@
 - **WHEN** the prefix is `api/`
 - **THEN** `ConfigurationError` is raised
 
+#### Scenario: Defaults and configuration
+- **WHEN** `from_configuration` finds `oauth:router:prefix` `/auth` and `behindProxy` `true`, or no keys
+- **THEN** the options are `/auth` with `behind_proxy` true, or the defaults, and a configured prefix `auth` raises `ConfigurationError`
+
 #### Scenario: Forwarded address trusted only behind a proxy
 - **WHEN** a login arrives with `X-Forwarded-For: 1.1.1.1, 2.2.2.2`
-- **THEN** the session records `2.2.2.2` with `behind_proxy` true and the connection address otherwise
+- **THEN** the session records `2.2.2.2` with `behind_proxy` true and the connection address otherwise, or `unknown` when the connection has none; an empty header falls back to the connection address
 
 ### Requirement: Login endpoint
 `GET {prefix}/login?clientId=&redirectUrl=` SHALL create a pending session and redirect (`302`) to the provider authorization URL. It SHALL answer `400` `INVALID_CLIENT` for a missing, unknown or disabled client and `400` `INVALID_REDIRECT_URL` for a return URL that is not allowed, and `500` `INTERNAL_ERROR` on an unexpected failure.
@@ -105,7 +141,7 @@
 - **THEN** the answer is `400` `INVALID_REDIRECT_URL` and no session is created
 
 #### Scenario: Unknown client
-- **WHEN** the client id is unknown
+- **WHEN** the client id is missing, unknown or disabled
 - **THEN** the answer is `400` `INVALID_CLIENT`
 
 #### Scenario: Return URL rules
@@ -114,49 +150,61 @@
 
 #### Scenario: Fragment dropped
 - **WHEN** the return URL has a fragment and a registered origin
-- **THEN** the pending session stores the URL without the fragment
+- **THEN** the pending session stores the URL without the fragment; the origin comparison ignores host case and the default port and accepts `localhost` over `http` and IPv6 hosts
 
 #### Scenario: Unexpected failure
-- **WHEN** the database fails during login
-- **THEN** the answer is `500` `INTERNAL_ERROR` and no session is kept
+- **WHEN** the database fails or `authorization_url` raises during login
+- **THEN** the answer is `500` `INTERNAL_ERROR` without the cause, and no session is kept
 
 ### Requirement: Callback success
 `GET {prefix}/callback` SHALL, for the `state` of a pending session and a `code`, exchange the code, check the nonce, activate the session and redirect (`302`) to the stored return URL with `success=true`, setting the session cookie. A missing, unknown, expired or used `state` SHALL answer `400` `INVALID_STATE`.
 
 #### Scenario: Successful callback
 - **WHEN** the provider accepts the code and the nonce matches
-- **THEN** the answer redirects with `success=true`, the cookie is set and the session is `ACTIVE`
+- **THEN** the answer redirects to the stored return URL, keeping its query and adding `success=true`, the cookie is set and the session is `ACTIVE`; no database transaction is open during the code exchange
 
 #### Scenario: Unknown state
-- **WHEN** the state matches no pending session
-- **THEN** the answer is `400` `INVALID_STATE`
+- **WHEN** the state is missing, empty, unknown or of an expired login
+- **THEN** the answer is `400` `INVALID_STATE` and the provider is not called
 
 #### Scenario: State cannot be reused
 - **WHEN** the same successful callback is repeated
 - **THEN** the answer is `400` `INVALID_STATE`
 
+#### Scenario: Failure before the login is found
+- **WHEN** the database fails while the callback looks for the login
+- **THEN** the answer is `500` `INTERNAL_ERROR` without the cause
+
 #### Scenario: Cookie attributes
 - **WHEN** the callback succeeds
-- **THEN** the cookie is `HttpOnly`, path `/`, with `Secure` and `SameSite` from `SessionOptions` and `Max-Age` equal to the absolute timeout
+- **THEN** the cookie is `HttpOnly`, path `/`, without `Domain`, with name, `Secure` and `SameSite` from `SessionOptions` and `Max-Age` equal to the absolute timeout
 
 ### Requirement: Callback failures
-When a pending session is found but the login cannot complete, the callback SHALL invalidate it and redirect (`302`) to the application `error_url` with `success=false` and an `errorCode`, setting no cookie. The code is `ACCESS_DENIED` when the provider sent `error` and `INVALID_TOKEN` for a nonce mismatch.
+When a pending session is found but the login cannot complete, the callback SHALL invalidate it and redirect (`302`) to the application `error_url` with `success=false` and an `errorCode`, setting no cookie. The `errorCode` is `ACCESS_DENIED` when the provider sent `error`, `INVALID_TOKEN` for a missing or different nonce and otherwise `TOKEN_EXCHANGE_FAILED`, `IDP_UNAVAILABLE` or `INTERNAL_ERROR`. The trusted `error_url` is not origin-checked.
 
 #### Scenario: User denies access
-- **WHEN** the callback carries `error=access_denied` with a valid state
+- **WHEN** the callback carries `error=access_denied` with a valid state (the `error_url` is assumed correct and its origin is not checked)
 - **THEN** it redirects to the error URL with `errorCode=ACCESS_DENIED` and the session is invalidated
 
 #### Scenario: Nonce mismatch
-- **WHEN** the identity token nonce differs from the one of the login
+- **WHEN** the identity token nonce differs from the one of the login or is absent
 - **THEN** it redirects with `errorCode=INVALID_TOKEN` and sets no cookie
 
 #### Scenario: Provider down
 - **WHEN** the client raises `IdentityProviderError`
-- **THEN** it redirects with `errorCode=IDP_UNAVAILABLE`
+- **THEN** it redirects with `errorCode=IDP_UNAVAILABLE` and the session is invalidated
 
-#### Scenario: Other error codes
-- **WHEN** there is no `code` or the client raises `AuthenticationError`, or the client raises `IdentityProviderError`, or another failure occurs
-- **THEN** the `errorCode` is `TOKEN_EXCHANGE_FAILED`, `IDP_UNAVAILABLE` or `INTERNAL_ERROR` respectively
+#### Scenario: Exchange refused or missing code
+- **WHEN** there is no `code` or the client raises `AuthenticationError`
+- **THEN** it redirects with `errorCode=TOKEN_EXCHANGE_FAILED` and the session is invalidated, so the same `state` then answers `400` `INVALID_STATE`
+
+#### Scenario: Other failure
+- **WHEN** the client raises another exception
+- **THEN** it redirects with `errorCode=INTERNAL_ERROR`
+
+#### Scenario: Invalidation fails
+- **WHEN** the invalidation of the login fails while a failure is handled
+- **THEN** the redirect to the error URL is still sent and the cause is not logged
 
 #### Scenario: Login disappears during exchange
 - **WHEN** the pending session is no longer found after the code exchange
@@ -172,6 +220,22 @@ When a pending session is found but the login cannot complete, the callback SHAL
 #### Scenario: Logout without a session
 - **WHEN** no cookie is sent
 - **THEN** the answer is `204` and the cookie is deleted
+
+#### Scenario: Invalid or expired session
+- **WHEN** the cookie is unknown or its session has expired
+- **THEN** the answer is `204`, the cookie is deleted and no session is removed
+
+#### Scenario: Logout failure
+- **WHEN** the database fails during logout
+- **THEN** the answer is `500` `INTERNAL_ERROR` without the cause
+
+#### Scenario: Method
+- **WHEN** logout is requested with `GET`
+- **THEN** the answer is `405`
+
+#### Scenario: No secrets
+- **WHEN** a full login, a repeated callback, a failed login and a logout have run
+- **THEN** no body or log record contains tokens, state, nonce, code verifier or the cookie value
 
 #### Scenario: No caching
 - **WHEN** any route answers
