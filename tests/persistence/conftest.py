@@ -10,15 +10,17 @@ from tests.fakes.fake_utc_clock import FakeUtcClock
 from tests.persistence.models import (
     ORDER_LINES_TABLE,
     ORDERS_TABLE,
+    TICKETS_TABLE,
     OrderLinesRepository,
     OrdersRepository,
+    TicketsRepository,
 )
 
 
 @pytest.fixture(params=BACKENDS)
 async def engine(request: pytest.FixtureRequest) -> AsyncIterator[AsyncEngine]:
     """The engine of each backend, with the table of the tests created."""
-    tables = [ORDERS_TABLE, ORDER_LINES_TABLE]
+    tables = [ORDERS_TABLE, ORDER_LINES_TABLE, TICKETS_TABLE]
     async with open_engine(request.param, "app", tables) as created:
         yield created
 
@@ -26,7 +28,7 @@ async def engine(request: pytest.FixtureRequest) -> AsyncIterator[AsyncEngine]:
 @pytest.fixture(params=BACKENDS)
 async def database(request: pytest.FixtureRequest) -> AsyncIterator[Database]:
     """The database of each backend, with the table of the tests created."""
-    tables = [ORDERS_TABLE, ORDER_LINES_TABLE]
+    tables = [ORDERS_TABLE, ORDER_LINES_TABLE, TICKETS_TABLE]
     async with open_database(request.param, "app", tables) as created:
         yield created
 
@@ -52,3 +54,8 @@ def repository(session: AsyncSession, clock: FakeUtcClock) -> OrdersRepository:
 @pytest.fixture
 def lines(session: AsyncSession, clock: FakeUtcClock) -> OrderLinesRepository:
     return OrderLinesRepository(session, clock)
+
+
+@pytest.fixture
+def tickets(session: AsyncSession, clock: FakeUtcClock) -> TicketsRepository:
+    return TicketsRepository(session, clock)

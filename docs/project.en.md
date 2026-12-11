@@ -298,6 +298,7 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.configuration` component: configuration provider built from environment variables, JSON files and the database, with encrypted secrets and typed reads.
 - `nexora.oauth` sessions: server-side sessions with an opaque cookie (`SessionService`, `SessionCleanup`, `OAuthSessionMiddleware`), applications and their repositories.
 - `nexora.oauth` Entra ID login: identity provider client (`EntraIdClient`) and the login, callback and logout router (`OAuthEntraIDRouter`).
+- `nexora.persistence`: optional optimistic concurrency with `VersionedModel` (a `version` column; `BaseRepository.update` raises `ConflictError` when the given `version` is stale or the row changed meanwhile), and the optional `DatabaseOptions` fields `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle` and `connect_timeout`, validated and passed to the engine.
 
 ### Fixed
 - `nexora.core`: `Convert` raises only `TypeCastError`, also for integers above the float range, integers of thousands of digits and deeply nested JSON lists; `to_float` and `to_decimal` reject `nan`, infinity and `sNaN`, and `to_integer` accepts only text made of an optional sign and ASCII digits.

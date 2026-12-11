@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, func, inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.exc import StaleDataError
 
 from nexora.core import IdentifierGenerator
 from nexora.errors import (
@@ -17,6 +18,7 @@ from nexora.errors import (
 )
 from nexora.persistence.base_model import BaseModel
 from nexora.persistence.page import Page
+from nexora.persistence.versioned_model import VersionedModel
 
 logger = logging.getLogger(__name__)
 
@@ -207,6 +209,10 @@ class BaseRepository[M: BaseModel]:
         set to the current UTC time. A value cannot be set to null with this
         operation.
 
+        When the model is a ``VersionedModel`` and its ``version`` is not null, the
+        update is applied only if it equals the stored version (optimistic
+        concurrency); the stored version is incremented by the update.
+
         Args:
             model: The model, with the identifier of the row and the new values.
 
@@ -215,12 +221,16 @@ class BaseRepository[M: BaseModel]:
 
         Raises:
             NotFoundError: If the row does not exist.
-            ConflictError: If a unique value is repeated.
+            ConflictError: If a unique value is repeated, or the version of a
+                versioned model is not the stored one (the row was changed by
+                someone else).
             ArgumentError: If a value violates another database constraint (foreign
                 key, not null or check). The session remains usable.
         """
         logger.debug("Updating %s: id=%s", self._model_type.__name__, model.id)
         row = await self._load(model.id)
+        if row is not model and self._is_stale(model, row):
+            raise self._stale()
         try:
             async with self._session.begin_nested():
                 if row is not model:
@@ -229,6 +239,8 @@ class BaseRepository[M: BaseModel]:
                 await self._session.flush()
         except IntegrityError as error:
             raise self._map_integrity_error(error) from None
+        except StaleDataError:
+            raise self._stale() from None
         return row
 
     def _conflict(self) -> ConflictError:
@@ -239,6 +251,8 @@ class BaseRepository[M: BaseModel]:
     def _copy_values(self, source: M, target: M) -> None:
         for name in inspect(self._model_type).column_attrs.keys():  # noqa: SIM118
             if name in ("id", "created_at", "updated_at"):
+                continue
+            if name == "version" and issubclass(self._model_type, VersionedModel):
                 continue
             value = getattr(source, name)
             if value is not None:
@@ -263,6 +277,19 @@ class BaseRepository[M: BaseModel]:
         if row is None:
             raise NotFoundError(f"The {self._model_type.__name__} was not found")
         return row
+
+    def _stale(self) -> ConflictError:
+        name = self._model_type.__name__
+        logger.warning("Stale version on %s", name)
+        return ConflictError(f"The {name} was changed by someone else")
+
+    @staticmethod
+    def _is_stale(source: BaseModel, row: BaseModel) -> bool:
+        if not isinstance(source, VersionedModel) or not isinstance(
+            row, VersionedModel
+        ):
+            return False
+        return source.version is not None and source.version != row.version
 
     @staticmethod
     def _is_unique_violation(error: IntegrityError) -> bool:

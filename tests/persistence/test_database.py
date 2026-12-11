@@ -100,3 +100,43 @@ async def test_nothing_of_the_connection_string_reaches_the_logs(
     for part in ("topsecret", "admin", "payroll", "db.internal.example"):
         assert part not in caplog.text
         assert part not in repr(database)
+
+
+async def test_the_pool_and_timeout_options_reach_the_engine() -> None:
+    options = DatabaseOptions(
+        "postgresql+asyncpg://u:p@localhost/db",
+        pool_size=7,
+        max_overflow=3,
+        pool_timeout=4.5,
+        pool_recycle=600,
+        connect_timeout=2,
+    )
+
+    async with Database(options) as database:
+        pool = database.engine.sync_engine.pool
+        assert pool.size() == 7  # type: ignore[attr-defined]
+        assert pool._max_overflow == 3  # type: ignore[attr-defined]
+        assert pool._timeout == 4.5  # type: ignore[attr-defined]
+        assert pool._recycle == 600
+
+
+@pytest.mark.parametrize(
+    ("url", "key"),
+    [
+        ("postgresql+asyncpg://u:p@localhost/db", "timeout"),
+        ("sqlite+aiosqlite:///x.db", "timeout"),
+        ("mysql+aiomysql://u:p@localhost/db", "connect_timeout"),
+    ],
+)
+def test_the_connect_timeout_uses_the_argument_of_the_driver(
+    url: str, key: str
+) -> None:
+    arguments = Database._engine_arguments(DatabaseOptions(url, connect_timeout=2))
+
+    assert arguments == {"connect_args": {key: 2}}
+
+
+def test_without_options_no_extra_argument_is_given() -> None:
+    options = DatabaseOptions("sqlite+aiosqlite://")
+
+    assert Database._engine_arguments(options) == {}

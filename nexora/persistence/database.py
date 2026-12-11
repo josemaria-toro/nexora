@@ -1,6 +1,6 @@
 import logging
 from types import TracebackType
-from typing import Self
+from typing import Any, Self
 
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import (
@@ -28,7 +28,9 @@ class Database:
 
     def __init__(self, options: DatabaseOptions) -> None:
         self._engine = create_async_engine(
-            options.connection_string, pool_pre_ping=True
+            options.connection_string,
+            pool_pre_ping=True,
+            **self._engine_arguments(options),
         )
         self._sessions = async_sessionmaker(self._engine, expire_on_commit=False)
         logger.debug(
@@ -65,3 +67,20 @@ class Database:
             commit. The caller closes it.
         """
         return self._sessions()
+
+    @staticmethod
+    def _engine_arguments(options: DatabaseOptions) -> dict[str, Any]:
+        arguments: dict[str, Any] = {}
+        for name in ("pool_size", "max_overflow", "pool_timeout", "pool_recycle"):
+            value = getattr(options, name)
+            if value is not None:
+                arguments[name] = value
+        if options.connect_timeout is not None:
+            driver = make_url(options.connection_string).drivername
+            key = (
+                "timeout"
+                if driver.endswith(("asyncpg", "aiosqlite"))
+                else ("connect_timeout")
+            )
+            arguments["connect_args"] = {key: options.connect_timeout}
+        return arguments
