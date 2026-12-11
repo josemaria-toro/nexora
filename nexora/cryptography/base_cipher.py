@@ -11,11 +11,13 @@ class BaseCipher(ABC):
     """
 
     @abstractmethod
-    def decrypt(self, token: str) -> str:
+    def decrypt(self, token: str, context: str | None = None) -> str:
         """Decrypt an encrypted text.
 
         Args:
             token: The encrypted text produced by ``encrypt``.
+            context: The context the text was bound to when it was encrypted, if
+                any (for example the configuration key it belongs to).
 
         Returns:
             The original secret.
@@ -25,11 +27,13 @@ class BaseCipher(ABC):
         """
 
     @abstractmethod
-    def encrypt(self, secret: str) -> str:
+    def encrypt(self, secret: str, context: str | None = None) -> str:
         """Encrypt a secret.
 
         Args:
             secret: The secret to protect.
+            context: Optional text the encrypted result is bound to: it can only
+                be decrypted with the same context.
 
         Returns:
             The encrypted text.

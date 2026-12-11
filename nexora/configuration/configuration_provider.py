@@ -46,6 +46,9 @@ class ConfigurationProvider(BaseConfigurationProvider):
     def get_secret(self, key: str, value_type: type = str) -> object:
         """Decrypt a secret and return it in clear, converted to a type.
 
+        The key is given to the cipher as context, so a secret encrypted for
+        another key cannot be read here.
+
         Args:
             key: The key of a value marked as encrypted.
             value_type: The requested type, text by default.
@@ -69,7 +72,7 @@ class ConfigurationProvider(BaseConfigurationProvider):
                 "there is no cipher"
             )
         try:
-            plain = self._cipher.decrypt(entry.value)
+            plain = self._cipher.decrypt(entry.value, entry.key)
         except CryptographyError:
             raise self._failure(
                 f"The secret {key!r} from {entry.source} cannot be decrypted"

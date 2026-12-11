@@ -223,3 +223,27 @@ def test_reads_are_logged_at_debug_and_failures_at_warning(
         logging.DEBUG,
         logging.WARNING,
     ]
+
+
+def test_a_secret_bound_to_its_key_is_decrypted(cipher: BaseCipher) -> None:
+    entry = Entry(
+        "database:password", cipher.encrypt(SECRET, "database:password"), True, SOURCE
+    )
+    provider = ConfigurationProvider({entry.key: entry}, cipher)
+
+    assert provider.get_secret("database:password") == SECRET
+
+
+def test_a_secret_bound_to_another_key_cannot_be_read(
+    cipher: BaseCipher, caplog: pytest.LogCaptureFixture
+) -> None:
+    moved = Entry(
+        "oauth:clientSecret", cipher.encrypt(SECRET, "database:password"), True, SOURCE
+    )
+    provider = ConfigurationProvider({moved.key: moved}, cipher)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(ConfigurationError) as caught:
+        provider.get_secret("oauth:clientSecret")
+
+    assert "cannot be decrypted" in str(caught.value)
+    assert SECRET not in str(caught.value) + caplog.text

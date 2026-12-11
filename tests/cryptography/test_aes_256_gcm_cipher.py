@@ -164,3 +164,101 @@ def test_a_failure_to_encrypt_is_a_cryptography_error_without_data(
     assert SECRET not in str(caught.value)
     assert caught.value.__cause__ is None
     assert caplog.records[-1].levelno == logging.WARNING
+
+
+CONTEXT = "database:password"
+
+
+@pytest.mark.parametrize("secret", [SECRET, "", "a", "x" * 10_000])
+def test_a_secret_with_a_context_survives_a_round_trip(
+    cipher: Aes256GcmCipher, secret: str
+) -> None:
+    assert cipher.decrypt(cipher.encrypt(secret, CONTEXT), CONTEXT) == secret
+
+
+def test_the_context_format_has_a_version_nonce_ciphertext_tag_layout(
+    cipher: Aes256GcmCipher,
+) -> None:
+    raw = base64.b64decode(cipher.encrypt("abc", "a:b"), validate=True)
+
+    assert len(raw) == 1 + 12 + 3 + 16
+    assert raw[0] == 1
+
+
+def test_the_context_format_can_be_read_by_the_library_directly(
+    cipher: Aes256GcmCipher,
+) -> None:
+    raw = base64.b64decode(cipher.encrypt(SECRET, CONTEXT))
+
+    plain = AESGCM(KEY_BYTES).decrypt(raw[1:13], raw[13:], CONTEXT.encode("utf-8"))
+
+    assert plain.decode("utf-8") == SECRET
+
+
+def test_a_token_bound_to_a_context_cannot_be_used_with_another_one(
+    cipher: Aes256GcmCipher,
+) -> None:
+    token = cipher.encrypt(SECRET, "a:b")
+
+    with pytest.raises(CryptographyError):
+        cipher.decrypt(token, "a:c")
+
+
+def test_a_token_bound_to_a_context_cannot_be_used_without_one(
+    cipher: Aes256GcmCipher,
+) -> None:
+    with pytest.raises(CryptographyError):
+        cipher.decrypt(cipher.encrypt(SECRET, "a:b"))
+
+
+def test_a_token_without_a_context_still_decrypts_whatever_the_context(
+    cipher: Aes256GcmCipher,
+) -> None:
+    assert cipher.decrypt(cipher.encrypt(SECRET), CONTEXT) == SECRET
+
+
+def test_a_sibling_format_token_decrypts_with_a_context(
+    cipher: Aes256GcmCipher,
+) -> None:
+    nonce = bytes(range(100, 112))
+    stored = base64.b64encode(
+        nonce + AESGCM(KEY_BYTES).encrypt(nonce, SECRET.encode("utf-8"), None)
+    ).decode("ascii")
+
+    assert cipher.decrypt(stored, CONTEXT) == SECRET
+
+
+def test_a_legacy_token_whose_nonce_starts_with_the_version_byte_decrypts(
+    cipher: Aes256GcmCipher,
+) -> None:
+    nonce = b"\x01" + bytes(range(50, 61))
+    stored = base64.b64encode(
+        nonce + AESGCM(KEY_BYTES).encrypt(nonce, SECRET.encode("utf-8"), None)
+    ).decode("ascii")
+
+    assert cipher.decrypt(stored) == SECRET
+    assert cipher.decrypt(stored, CONTEXT) == SECRET
+
+
+def test_an_altered_token_with_a_context_cannot_be_decrypted(
+    cipher: Aes256GcmCipher,
+) -> None:
+    raw = bytearray(base64.b64decode(cipher.encrypt(SECRET, CONTEXT)))
+    raw[-1] ^= 0x01
+
+    with pytest.raises(CryptographyError):
+        cipher.decrypt(base64.b64encode(bytes(raw)).decode("ascii"), CONTEXT)
+
+
+def test_a_context_failure_does_not_expose_the_context(
+    cipher: Aes256GcmCipher, caplog: pytest.LogCaptureFixture
+) -> None:
+    token = cipher.encrypt(SECRET, CONTEXT)
+
+    with caplog.at_level(logging.DEBUG), pytest.raises(CryptographyError) as caught:
+        cipher.decrypt(token, "other:key")
+
+    for text in (str(caught.value), caplog.text):
+        assert CONTEXT not in text
+        assert "other:key" not in text
+    assert caught.value.__cause__ is None
