@@ -14,7 +14,14 @@ from nexora.errors import (
 )
 from nexora.persistence import BaseRepository
 from tests.fakes.fake_utc_clock import FakeUtcClock
-from tests.persistence.models import NoSchemaOrder, Order, OrdersRepository, order
+from tests.persistence.models import (
+    NoSchemaOrder,
+    Order,
+    OrderLine,
+    OrderLinesRepository,
+    OrdersRepository,
+    order,
+)
 
 SECRET = "secret-value-123"
 
@@ -257,12 +264,28 @@ async def test_select_many_pages_are_stable_when_the_order_has_ties(
     assert keys == sorted(keys, key=lambda key: (str(key[0]), key[1]))
 
 
-@pytest.mark.parametrize("page", [0, -1, 1.5, "1", None, True])
+@pytest.mark.parametrize("page", [0, -1, 1.5, "1", None, True, 10_001, 10**30])
 async def test_an_invalid_page_number_is_rejected(
     repository: OrdersRepository, page: object
 ) -> None:
     with pytest.raises(ArgumentError):
         await repository.select_many([], page, 10)  # type: ignore[arg-type]
+
+
+async def test_the_last_allowed_page_is_empty_not_an_error(
+    repository: OrdersRepository,
+) -> None:
+    page = await repository.select_many([], OrdersRepository.MAX_PAGE, 10)
+
+    assert page.items == []
+
+
+async def test_the_maximum_page_can_be_overridden(session: AsyncSession) -> None:
+    class Shallow(OrdersRepository):
+        MAX_PAGE = 2
+
+    with pytest.raises(ArgumentError):
+        await Shallow(session).select_many([], 3, 10)
 
 
 @pytest.mark.parametrize("size", [0, 5, 20, 101, -10, 10.0, "10", None, True])
@@ -370,3 +393,56 @@ async def test_delete_of_a_missing_row_is_not_found(
 ) -> None:
     with pytest.raises(NotFoundError):
         await repository.delete(uuid4())
+
+
+async def test_delete_of_a_referenced_row_is_a_conflict_and_session_is_usable(
+    repository: OrdersRepository, lines: OrderLinesRepository
+) -> None:
+    parent = await repository.insert(order(SECRET))
+    await lines.insert(OrderLine(order_id=parent.id, sku="sku-1"))
+
+    with pytest.raises(ConflictError) as error:
+        await repository.delete(parent.id)
+
+    assert "in use" in error.value.message
+    assert SECRET not in str(error.value)
+    assert error.value.__cause__ is None
+    assert (await repository.select(parent.id)).reference == SECRET
+
+
+# --- integrity violations that are not duplicates ---------------------------------
+
+
+async def test_insert_with_a_missing_foreign_key_is_not_a_conflict(
+    repository: OrdersRepository, lines: OrderLinesRepository
+) -> None:
+    with pytest.raises(ArgumentError) as error:
+        await lines.insert(OrderLine(order_id=uuid4(), sku=SECRET))
+
+    assert not isinstance(error.value, ConflictError)
+    assert SECRET not in str(error.value)
+    assert error.value.__cause__ is None
+    assert (await repository.insert(order("A-1"))).reference == "A-1"
+
+
+async def test_insert_with_a_null_in_a_required_column_is_not_a_conflict(
+    repository: OrdersRepository, lines: OrderLinesRepository
+) -> None:
+    parent = await repository.insert(order("A-1"))
+
+    with pytest.raises(ArgumentError):
+        await lines.insert(OrderLine(order_id=parent.id, sku=None))
+
+    assert (await repository.insert(order("A-2"))).reference == "A-2"
+
+
+async def test_update_with_a_missing_foreign_key_is_not_a_conflict(
+    repository: OrdersRepository, lines: OrderLinesRepository
+) -> None:
+    parent = await repository.insert(order("A-1"))
+    line = await lines.insert(OrderLine(order_id=parent.id, sku="sku-1"))
+
+    with pytest.raises(ArgumentError):
+        await lines.update(OrderLine(id=line.id, order_id=uuid4()))
+
+    assert (await repository.insert(order("A-2"))).reference == "A-2"

@@ -102,7 +102,7 @@ The system SHALL provide `BaseRepository[M]`, which takes its model from the gen
 - **THEN** `ConfigurationError` is raised
 
 ### Requirement: Insert models
-`BaseRepository.insert(model)` SHALL generate a UUID v7 when the model has no `id`, keep a given `id`, set `created_at` and `updated_at` to the same clock time, flush, and return the model. It MUST raise `ConflictError` when the identifier exists (also in the session) or a unique value is repeated, without values in the message, and the session MUST remain usable.
+`BaseRepository.insert(model)` SHALL generate a UUID v7 when the model has no `id`, keep a given `id`, set `created_at` and `updated_at` to the same clock time, flush, and return the model. It MUST raise `ConflictError` when the identifier exists (also in the session) or a unique value is repeated, and `ArgumentError` for any other integrity violation, without values in the message; the session MUST remain usable.
 
 #### Scenario: Generated identifier and dates
 - **WHEN** a model without `id` is inserted with a fixed clock
@@ -116,12 +116,16 @@ The system SHALL provide `BaseRepository[M]`, which takes its model from the gen
 - **WHEN** a model with an existing `id` or a repeated unique value is inserted
 - **THEN** `ConflictError` is raised, its message does not contain the values, and later operations on the session work
 
+#### Scenario: Other integrity violation
+- **WHEN** a model that violates a foreign key or a not null constraint is inserted
+- **THEN** `ArgumentError` is raised instead of `ConflictError`, its message does not contain the values, and later operations on the session work
+
 #### Scenario: Caller owns the transaction
 - **WHEN** the caller rolls back after an insert
 - **THEN** `select` of that id raises `NotFoundError`
 
 ### Requirement: Select and delete by identifier
-`BaseRepository.select(identifier)` SHALL return the model with that identifier, and `delete(target)` SHALL remove the row identified by a UUID or by a model and flush. Both MUST raise `NotFoundError` when the row does not exist. Debug logs of every operation MUST name the model and the id but never row values.
+`BaseRepository.select(identifier)` SHALL return the model with that identifier, and `delete(target)` SHALL remove the row identified by a UUID or by a model and flush. Both MUST raise `NotFoundError` when the row does not exist, and `delete` MUST raise `ConflictError` without values when the row is still referenced, keeping the session usable. Debug logs MUST name the model and the id but never row values.
 
 #### Scenario: Select missing
 - **WHEN** `select` is called with an unknown UUID
@@ -135,8 +139,12 @@ The system SHALL provide `BaseRepository[M]`, which takes its model from the gen
 - **WHEN** `delete` is called for a missing row
 - **THEN** `NotFoundError` is raised
 
+#### Scenario: Delete a referenced row
+- **WHEN** `delete` is called for a row that a foreign key still references
+- **THEN** `ConflictError` is raised, its message does not contain the values, and later operations on the session work
+
 ### Requirement: Paged selection
-`BaseRepository.select_many(criteria, page, page_size, order_by=())` SHALL return a `Page` of the models that meet all criteria combined with AND, with the total count, ordered by `order_by` and then by `id` ascending. The page MUST be an integer of at least 1 (not a bool) and the page size one of `PAGE_SIZES` (10, 25, 50, 100); otherwise `ArgumentError` is raised.
+`BaseRepository.select_many(criteria, page, page_size, order_by=())` SHALL return a `Page` of the models that meet all criteria combined with AND, with the total count, ordered by `order_by` and then by `id` ascending. The page MUST be an integer from 1 to `MAX_PAGE` (10000 by default, not a bool) and the page size one of `PAGE_SIZES` (10, 25, 50, 100); otherwise `ArgumentError` is raised.
 
 #### Scenario: Pagination and filter
 - **WHEN** 12 rows exist and page 2 of size 10 is requested without criteria
@@ -147,15 +155,15 @@ The system SHALL provide `BaseRepository[M]`, which takes its model from the gen
 - **THEN** only matching rows are returned in the requested order, with ties broken by `id`
 
 #### Scenario: No results
-- **WHEN** nothing matches or the page is beyond the last one
+- **WHEN** nothing matches or the page is beyond the last one but not above `MAX_PAGE`
 - **THEN** the page has no items
 
 #### Scenario: Invalid arguments
-- **WHEN** the page is 0, negative, a bool or not an int, or the size is not in `PAGE_SIZES`
+- **WHEN** the page is 0, negative, a bool, not an int or above `MAX_PAGE`, or the size is not in `PAGE_SIZES`
 - **THEN** `ArgumentError` is raised
 
 ### Requirement: Partial update
-`BaseRepository.update(model)` SHALL load the row by `model.id`, copy the model's non-null column values except `id`, `created_at` and `updated_at`, set `updated_at` to the clock time, flush and return the stored row. It MUST raise `NotFoundError` if the row does not exist or the id is missing, and `ConflictError` when a unique value is repeated.
+`BaseRepository.update(model)` SHALL load the row by `model.id`, copy the model's non-null column values except `id`, `created_at` and `updated_at`, set `updated_at` to the clock time, flush and return the stored row. It MUST raise `NotFoundError` if the row does not exist or the id is missing, `ConflictError` when a unique value is repeated, and `ArgumentError` for any other integrity violation.
 
 #### Scenario: Only non-null values
 - **WHEN** a model with a new `status` and `status` null in another field is passed
@@ -172,3 +180,7 @@ The system SHALL provide `BaseRepository[M]`, which takes its model from the gen
 #### Scenario: Repeated unique value
 - **WHEN** the update repeats a unique value of another row
 - **THEN** `ConflictError` is raised
+
+#### Scenario: Other integrity violation
+- **WHEN** the update violates a foreign key or a check constraint
+- **THEN** `ArgumentError` is raised instead of `ConflictError` and the session remains usable

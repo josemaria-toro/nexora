@@ -2,10 +2,8 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from nexora.errors import ConflictError
+from nexora.errors import ArgumentError, ConflictError
 from nexora.oauth import (
     ApplicationDomainModel,
     ApplicationDomainsRepository,
@@ -161,7 +159,7 @@ async def test_a_pending_session_without_login_data_is_rejected(
 ) -> None:
     created = await applications.insert(application())
 
-    with pytest.raises(ConflictError):
+    with pytest.raises(ArgumentError):
         await insert_session(sessions, created.id, **pending(**{missing: None}))
 
 
@@ -184,7 +182,7 @@ async def test_an_active_session_without_user_data_is_rejected(
 ) -> None:
     created = await applications.insert(application())
 
-    with pytest.raises(ConflictError):
+    with pytest.raises(ArgumentError):
         await insert_session(sessions, created.id, **active(**{missing: None}))
 
 
@@ -193,18 +191,18 @@ async def test_an_unknown_status_is_rejected(
 ) -> None:
     created = await applications.insert(application())
 
-    with pytest.raises(ConflictError):
+    with pytest.raises(ArgumentError):
         await insert_session(sessions, created.id, status="OTHER")
 
 
 async def test_an_application_with_sessions_cannot_be_deleted(
     applications: ApplicationsRepository,
     sessions: SessionsRepository,
-    session: AsyncSession,
 ) -> None:
     created = await applications.insert(application())
     await insert_session(sessions, created.id, **pending())
 
-    with pytest.raises(IntegrityError):
+    with pytest.raises(ConflictError):
         await applications.delete(created)
-    await session.rollback()
+
+    assert (await applications.select(created.id)).id == created.id
