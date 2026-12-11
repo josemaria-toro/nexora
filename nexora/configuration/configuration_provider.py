@@ -8,7 +8,12 @@ from nexora.configuration.base_configuration_provider import (
 from nexora.configuration.entry import Entry
 from nexora.core import Convert
 from nexora.cryptography import BaseCipher
-from nexora.errors import CryptographyError, NotFoundError, TypeCastError
+from nexora.errors import (
+    ConfigurationError,
+    CryptographyError,
+    NotFoundError,
+    TypeCastError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -49,25 +54,24 @@ class ConfigurationProvider(BaseConfigurationProvider):
             The decrypted value converted to the requested type.
 
         Raises:
-            NotFoundError: If the key does not exist, is not marked as encrypted,
-                there is no cipher, or the value cannot be decrypted.
+            NotFoundError: If the key does not exist.
+            ConfigurationError: If the key is not marked as encrypted, there is
+                no cipher, or the value cannot be decrypted.
             TypeCastError: If the decrypted value cannot be converted.
         """
         logger.debug("Reading the secret %r", key)
         entry = self._find(key)
         if not entry.is_encrypted or not isinstance(entry.value, str):
-            raise self._not_found(
-                f"The key {key!r} from {entry.source} is not a secret"
-            )
+            raise self._failure(f"The key {key!r} from {entry.source} is not a secret")
         if self._cipher is None:
-            raise self._not_found(
+            raise self._failure(
                 f"The secret {key!r} from {entry.source} cannot be read: "
                 "there is no cipher"
             )
         try:
             plain = self._cipher.decrypt(entry.value)
         except CryptographyError:
-            raise self._not_found(
+            raise self._failure(
                 f"The secret {key!r} from {entry.source} cannot be decrypted"
             ) from None
         return self._convert(entry, plain, value_type)
@@ -114,6 +118,11 @@ class ConfigurationProvider(BaseConfigurationProvider):
         if entry is None:
             raise self._not_found(f"The configuration key {key!r} was not found")
         return entry
+
+    @staticmethod
+    def _failure(message: str) -> ConfigurationError:
+        logger.warning(message)
+        return ConfigurationError(message)
 
     @staticmethod
     def _not_found(message: str) -> NotFoundError:

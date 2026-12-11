@@ -226,7 +226,7 @@ The framework reads no configuration of its own besides the master key; each pro
 | Actors | Product developer |
 | Preconditions | The product defines its environment variables prefix and sources |
 | Main flow | 1. Create a `ConfigurationBuilder`. 2. Add the sources. 3. Build the provider. 4. Read values with `get_value` or `get_secret`. |
-| Alternative flows and errors | A missing key raises a not-found error; an invalid value raises a type-cast error |
+| Alternative flows and errors | A missing key raises a not-found error; an invalid value raises a type-cast error; building with encrypted entries and no cipher, or reading a secret that is not encrypted or cannot be decrypted, raises a configuration error |
 | Postconditions | A typed, immutable settings object is available |
 
 ```mermaid
@@ -303,5 +303,6 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.persistence`: `BaseRepository.delete` maps integrity errors to `ConflictError` and keeps the session usable; `insert` and `update` raise `ConflictError` only for unique violations (other integrity violations raise `ArgumentError`); `select_many` rejects pages above `MAX_PAGE` (10000).
 - `nexora.oauth` login: the pending login is bound to the browser that started it through a short-lived `HttpOnly` cookie scoped to the callback path; the callback rejects, with `INVALID_STATE`, a request that does not carry the matching value.
 - `nexora.logging`: control characters, U+2028, U+2029 and lone surrogates are escaped in the message and the logger name, and the traceback and stack of a record are escaped and indented, so a record always stays one logical entry.
+- `nexora.configuration`: `ConfigurationBuilder.build` fails with `ConfigurationError` (naming the keys, never the values) when encrypted entries exist and there is no cipher; a secret JSON file rejects values that are not text; `get_secret` raises `NotFoundError` only for an absent key and `ConfigurationError` for a non-secret key, a missing cipher or a decryption failure.
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop

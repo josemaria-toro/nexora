@@ -112,8 +112,8 @@ class ConfigurationBuilder:
 
         Raises:
             ConfigurationError: If a source cannot be loaded, defines the same
-                normalised key twice, or the master key of the environment is
-                not valid.
+                normalised key twice, the master key of the environment is not
+                valid, or there are encrypted entries and no cipher.
         """
         cipher = self._resolve_cipher()
         merged: dict[str, Entry] = {}
@@ -124,6 +124,8 @@ class ConfigurationBuilder:
         ):
             for entry in await self._load(source):
                 merged[entry.key] = entry
+        if cipher is None:
+            self._require_no_encrypted(merged)
         logger.debug("Built a configuration with %d keys", len(merged))
         return ConfigurationProvider(merged, cipher)
 
@@ -146,6 +148,17 @@ class ConfigurationBuilder:
                 raise ConfigurationError(message)
             seen.add(entry.key)
         return entries
+
+    @staticmethod
+    def _require_no_encrypted(merged: Mapping[str, Entry]) -> None:
+        keys = sorted(key for key, entry in merged.items() if entry.is_encrypted)
+        if keys:
+            message = (
+                "The configuration has encrypted entries but there is no cipher "
+                f"(set CONFIG_SECRET_KEY or give a cipher): {', '.join(keys)}"
+            )
+            logger.warning(message)
+            raise ConfigurationError(message)
 
     def _resolve_cipher(self) -> BaseCipher | None:
         if self._cipher is not None:
