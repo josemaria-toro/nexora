@@ -12,9 +12,9 @@ class SessionModel(BaseModel):
 
     It is a login in progress (``PENDING``) or a session (``ACTIVE`` until it is
     ``INVALIDATED``). Credentials are never stored in the clear: the cookie, the
-    state and the nonce are SHA-256 hashes and the code verifier and the tokens are
-    encrypted. The database rejects a pending session without its login data and an
-    active session without its user data.
+    state, the nonce and the browser binding are SHA-256 hashes and the code verifier
+    and the tokens are encrypted. The database rejects a pending session without its
+    login data and an active session without its user data.
 
     Personal data: ``subject``, ``user_name``, ``user_email`` and ``ip_address``.
     """
@@ -26,7 +26,8 @@ class SessionModel(BaseModel):
         ),
         CheckConstraint(
             "status <> 'PENDING' OR (state_hash IS NOT NULL AND nonce_hash IS NOT NULL"
-            " AND code_verifier_encrypted IS NOT NULL)",
+            " AND code_verifier_encrypted IS NOT NULL"
+            " AND browser_binding_hash IS NOT NULL)",
             name="pending_has_login_data",
         ),
         CheckConstraint(
@@ -62,6 +63,10 @@ class SessionModel(BaseModel):
     )
     code_verifier_encrypted: Mapped[str | None] = mapped_column(
         default=None, comment="Encrypted PKCE code verifier"
+    )
+    browser_binding_hash: Mapped[str | None] = mapped_column(
+        default=None,
+        comment="SHA-256 of the value that binds the login to its browser",
     )
     token_hash: Mapped[str | None] = mapped_column(
         unique=True, default=None, comment="SHA-256 of the value of the session cookie"
