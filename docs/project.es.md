@@ -300,6 +300,7 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
 
 ### Fixed
+- `nexora.core`: `Convert` lanza solo `TypeCastError`, también para enteros por encima del rango de `float`, enteros de miles de dígitos y listas JSON muy anidadas; `to_float` y `to_decimal` rechazan `nan`, infinito y `sNaN`, y `to_integer` acepta solo texto formado por un signo opcional y dígitos ASCII.
 - Login con Entra ID de `nexora.oauth`: la caché de claves de firma es solo una optimización; una escritura en caché que falla con `ConflictError` u `OverflowError` se registra y se usan las claves obtenidas, y un elemento en caché de otro tipo se trata como un fallo de caché, de modo que ningún fallo de la caché hace fallar un login.
 - `nexora.persistence`: `BaseRepository.delete` traduce los errores de integridad a `ConflictError` y mantiene la sesión utilizable; `insert` y `update` lanzan `ConflictError` solo ante violaciones de unicidad (otras violaciones de integridad lanzan `ArgumentError`); `select_many` rechaza páginas superiores a `MAX_PAGE` (10000).
 - Inicio de sesión de `nexora.oauth`: el login pendiente queda ligado al navegador que lo inició mediante una cookie `HttpOnly` de corta duración limitada a la ruta del callback; el callback rechaza con `INVALID_STATE` una petición que no lleva el valor correspondiente.
