@@ -23,10 +23,14 @@ class BaseLoggerOptions:
         min_severity: The minimum severity written: a level of ``logging`` or its
             name in any case.
         format: The template of each record.
+        non_blocking: Whether the writing is done by a background thread, so the
+            caller never waits for the I/O; records still queued are written when
+            the logger is flushed or closed.
 
     Raises:
         ConfigurationError: If the severity is unknown or negative, or the format is
-            empty, has an unknown placeholder or cannot be applied.
+            empty, has an unknown placeholder or cannot be applied, or
+            ``non_blocking`` is not a boolean.
     """
 
     DEFAULT_FORMAT: ClassVar[str] = (
@@ -48,10 +52,13 @@ class BaseLoggerOptions:
     enabled: bool = True
     min_severity: int | str = logging.INFO
     format: str = DEFAULT_FORMAT
+    non_blocking: bool = False
 
     def __post_init__(self) -> None:
         self._resolve_severity()
         self._check_format()
+        if not isinstance(self.non_blocking, bool):
+            raise ConfigurationError("The non-blocking option must be a boolean")
 
     @property
     def severity_level(self) -> int:

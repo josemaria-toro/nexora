@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=75,<85"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -8,6 +8,20 @@ version = "0.1.0"
 description = "Python development framework of the agentix platform: standard components to speed up the development of new products."
 readme = "README.md"
 license = { file = "LICENSE" }
+authors = [{ name = "José María Toro" }]
+keywords = ["framework", "asyncio", "hexagonal-architecture", "agentix"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Typing :: Typed",
+]
 requires-python = ">=3.12"
 dependencies = [
     "cryptography>=50,<51",
@@ -30,6 +44,14 @@ dev = [
     "pytest-cov>=5,<8",
     "ruff>=0.8,<1",
 ]
+
+[project.urls]
+Homepage = "https://github.com/josemaria-toro/nexora"
+Repository = "https://github.com/josemaria-toro/nexora"
+Issues = "https://github.com/josemaria-toro/nexora/issues"
+
+[tool.setuptools.package-data]
+nexora = ["py.typed"]
 
 [tool.setuptools.packages.find]
 include = ["nexora*"]

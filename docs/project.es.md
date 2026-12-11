@@ -288,7 +288,20 @@ Para actualizar una imagen base, se sustituye su digest (`docker buildx imagetoo
 Un wheel de Python llamado `nexora-<versión>`. Las versiones de producción coinciden con la etiqueta `v<major>.<minor>.<revision>` de `main`.
 
 ### Pipeline de CI
-Sin definir todavía.
+`.github/workflows/ci.yml` se ejecuta en cada push a `main` y `develop` y en cada pull request hacia ellas, con permisos de solo lectura y acciones fijadas a commits SHA.
+
+```mermaid
+flowchart LR
+    trigger([push o pull request]) --> verify
+    trigger --> secrets
+    subgraph verify [Job verify, entorno de pruebas en Docker]
+        direction LR
+        b[black] --> r[ruff] --> m[mypy] --> l[lint-imports] --> a[pip-audit] --> u[pytest] --> i[pytest integración]
+    end
+    secrets[Job secrets: gitleaks sobre todo el historial]
+```
+
+Que el workflow sea una comprobación de estado obligatoria en `main` y `develop` es un ajuste del repositorio. `.pre-commit-config.yaml` añade el hook de gitleaks (`pre-commit install`).
 
 ## 11. Despliegue
 
@@ -314,6 +327,9 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
 - `nexora.persistence`: concurrencia optimista opcional con `VersionedModel` (una columna `version`; `BaseRepository.update` lanza `ConflictError` cuando la `version` recibida está obsoleta o la fila cambió entretanto), y los campos opcionales de `DatabaseOptions` `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle` y `connect_timeout`, validados y pasados al motor.
 - `nexora.cryptography`: el formato de token versionado de `Aes256GcmCipher`: `encrypt(secret, context)` vincula el token a un contexto (base64 del byte de versión `0x01`, el nonce y el texto cifrado, con el contexto como datos asociados de AES-GCM) y `decrypt(token, context)` solo lo abre con ese mismo contexto. Sin contexto el formato no cambia.
+- `nexora.logging`: `FlatFileLoggerOptions.max_files` (por defecto `None`, conserva todos los ficheros) limita los ficheros rotados conservados: tras cada rotación se borran los de menor número que excedan el límite, nunca el fichero activo ni ficheros con otros nombres; y `BaseLoggerOptions.non_blocking` (por defecto `False`) hace que `ConsoleLogger` y `FlatFileLogger` construyan la línea en el hilo llamante y la escriban desde un hilo en segundo plano mediante una cola acotada (10 000 registros; si está llena, el registro se descarta mediante `handleError`), que se vacía con `flush` y `close`.
+- Pipeline de CI (`.github/workflows/ci.yml`) que ejecuta black, ruff, mypy, import-linter, pip-audit, las pruebas unitarias con cobertura y las de integración en el entorno de pruebas Docker, y un análisis de gitleaks sobre todo el historial; más una configuración de pre-commit con el hook de gitleaks.
+- Empaquetado: se distribuye el marcador `py.typed` para que los consumidores obtengan la información de tipos, los metadatos del paquete (autores, palabras clave, clasificadores, URLs) están completos, el requisito de setuptools está acotado y `nexora.__version__` expone la versión instalada.
 
 ### Changed
 - Imagen Docker de pruebas: las dependencias se instalan con las versiones exactas del nuevo `constraints.txt`, las imágenes base de Python y PostgreSQL se fijan por digest, pip se fija y las pruebas se ejecutan como el usuario sin privilegios `nexora`.
@@ -321,6 +337,7 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Login con Entra ID de `nexora.oauth`: las claves de firma se guardan en caché con un único `BaseCache.set`, de modo que una escritura en caché fallida ya no elimina las claves guardadas anteriormente.
 - `nexora.cryptography`: `BaseCipher.encrypt` y `decrypt` reciben un `context` opcional; las implementaciones de terceros deben aceptarlo. Los tokens ya producidos (formato sin versión, que también usa `oauth-http-proxy`) se siguen descifrando, ignorando el contexto.
 - `nexora.configuration`: `get_secret` descifra con la clave normalizada como contexto, de modo que un secreto cifrado para una clave y copiado a otra se rechaza con `ConfigurationError`. Los secretos en el formato antiguo siguen funcionando pero quedan sin vincular hasta que se cifren de nuevo con su clave como contexto.
+- `nexora.logging`: `BaseLogger` incorpora `flush` (espera a la cola cuando `non_blocking`) y `close` (la vacía); con los valores por defecto el comportamiento no cambia, pero los escritores `non_blocking` pueden perder registros en cola ante una caída abrupta.
 
 ### Fixed
 - `nexora.core`: `Convert` lanza solo `TypeCastError`, también para enteros por encima del rango de `float`, enteros de miles de dígitos y listas JSON muy anidadas; `to_float` y `to_decimal` rechazan `nan`, infinito y `sNaN`, y `to_integer` acepta solo texto formado por un signo opcional y dígitos ASCII.

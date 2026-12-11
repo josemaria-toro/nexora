@@ -1,6 +1,7 @@
 import asyncio
 import io
 import logging
+import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -411,3 +412,31 @@ def test_characters_the_stream_cannot_encode_are_escaped(streams: Streams) -> No
     ascii_stream.flush()
 
     assert raw.getvalue() == b"caf\\xe9 \\udc80\n"
+
+
+def test_the_console_is_written_by_another_thread_when_non_blocking(
+    streams: Streams, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    handler = make(streams, format="{message}", non_blocking=True)
+    threads: list[int] = []
+    original = ConsoleLogger._write
+
+    def spy(self: ConsoleLogger, item: logging.LogRecord, line: str) -> None:
+        threads.append(threading.get_ident())
+        original(self, item, line)
+
+    monkeypatch.setattr(ConsoleLogger, "_write", spy)
+    handler.handle(record("a"))
+    handler.handle(record("b", logging.ERROR))
+    handler.flush()
+    handler.close()
+
+    assert streams.out.getvalue() == "a\n"
+    assert streams.err.getvalue() == "b\n"
+    assert threads and set(threads) != {threading.get_ident()}
+
+
+def test_the_console_is_blocking_by_default(streams: Streams) -> None:
+    make(streams, format="{message}").handle(record("a"))
+
+    assert streams.out.getvalue() == "a\n"

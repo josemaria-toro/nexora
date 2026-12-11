@@ -288,7 +288,20 @@ To update a base image, replace its digest (`docker buildx imagetools inspect <i
 A Python wheel named `nexora-<version>`. Production versions match the `v<major>.<minor>.<revision>` tag of `main`.
 
 ### CI pipeline
-Not defined yet.
+`.github/workflows/ci.yml` runs on every push to `main` and `develop` and on every pull request targeting them, with read-only permissions and actions pinned to commit SHAs.
+
+```mermaid
+flowchart LR
+    trigger([push or pull request]) --> verify
+    trigger --> secrets
+    subgraph verify [Job verify, Docker test environment]
+        direction LR
+        b[black] --> r[ruff] --> m[mypy] --> l[lint-imports] --> a[pip-audit] --> u[pytest] --> i[pytest integration]
+    end
+    secrets[Job secrets: gitleaks over the full history]
+```
+
+Making the workflow a required status check on `main` and `develop` is a repository setting. `.pre-commit-config.yaml` adds the gitleaks hook (`pre-commit install`).
 
 ## 11. Deployment
 
@@ -314,6 +327,9 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.oauth` Entra ID login: identity provider client (`EntraIdClient`) and the login, callback and logout router (`OAuthEntraIDRouter`).
 - `nexora.persistence`: optional optimistic concurrency with `VersionedModel` (a `version` column; `BaseRepository.update` raises `ConflictError` when the given `version` is stale or the row changed meanwhile), and the optional `DatabaseOptions` fields `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle` and `connect_timeout`, validated and passed to the engine.
 - `nexora.cryptography`: the versioned token format of `Aes256GcmCipher`: `encrypt(secret, context)` binds the token to a context (base64 of the version byte `0x01`, the nonce and the ciphertext, with the context as AES-GCM associated data) and `decrypt(token, context)` only opens it with that same context. Without a context the format is unchanged.
+- `nexora.logging`: `FlatFileLoggerOptions.max_files` (default `None`, keep every file) limits the rotated files kept: after each rotation the ones with the lowest numbers beyond the limit are deleted, never the active file or files with other names; and `BaseLoggerOptions.non_blocking` (default `False`) makes `ConsoleLogger` and `FlatFileLogger` build the line on the calling thread and write it from one background thread through a bounded queue (10 000 records; a full queue drops the record through `handleError`), drained by `flush` and `close`.
+- CI pipeline (`.github/workflows/ci.yml`) that runs black, ruff, mypy, import-linter, pip-audit, the unit tests with coverage and the integration tests in the Docker test environment, and a gitleaks scan of the full history; plus a pre-commit configuration with the gitleaks hook.
+- Packaging: the `py.typed` marker is shipped so consumers get the type information, the package metadata (authors, keywords, classifiers, URLs) is complete, the setuptools requirement is bounded and `nexora.__version__` exposes the installed version.
 
 ### Changed
 - Docker test image: the dependencies are installed with the exact versions of the new `constraints.txt`, the Python and PostgreSQL base images are pinned by digest, pip is pinned and the tests run as the unprivileged user `nexora`.
@@ -321,6 +337,7 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.oauth` Entra ID login: the signing keys are cached with a single `BaseCache.set`, so a failed cache write no longer drops the previously cached keys.
 - `nexora.cryptography`: `BaseCipher.encrypt` and `decrypt` take an optional `context`; third-party implementations must accept it. Tokens already produced (format without version, also used by `oauth-http-proxy`) still decrypt, ignoring the context.
 - `nexora.configuration`: `get_secret` decrypts with the normalised key as context, so a secret encrypted for one key and copied to another key is rejected with `ConfigurationError`. Secrets in the old format keep working but stay unbound until they are encrypted again with their key as context.
+- `nexora.logging`: `BaseLogger` gains `flush` (waits for the queue when `non_blocking`) and `close` (drains it); with the defaults the behaviour is unchanged, but `non_blocking` writers can lose queued records on a hard crash.
 
 ### Fixed
 - `nexora.core`: `Convert` raises only `TypeCastError`, also for integers above the float range, integers of thousands of digits and deeply nested JSON lists; `to_float` and `to_decimal` reject `nan`, infinity and `sNaN`, and `to_integer` accepts only text made of an optional sign and ASCII digits.
