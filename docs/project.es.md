@@ -293,5 +293,6 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Componente `nexora.diagnostics`: actividades W3C Trace Context (`Activity`, `ActivityContext`, `ActivityTraceFlags`) con una actividad actual por contexto de ejecución.
 - Componente `nexora.cryptography`: el contrato `BaseCipher` y el cifrador AES-256-GCM (`Aes256GcmCipher`).
 - Componente `nexora.cache`: el contrato `BaseCache` y una caché en memoria (`InMemoryCache`) con caducidad y limpieza en segundo plano.
+- Componente `nexora.persistence`: acceso a base de datos sobre SQLAlchemy (`Database`, `UnitOfWork`), `BaseModel`, `BaseRepository` y paginación (`Page`).
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop

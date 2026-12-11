@@ -293,5 +293,6 @@ The library is published as a wheel; there is no runtime deployment. Rolling bac
 - `nexora.diagnostics` component: W3C Trace Context activities (`Activity`, `ActivityContext`, `ActivityTraceFlags`) with a current activity per execution context.
 - `nexora.cryptography` component: the `BaseCipher` contract and the AES-256-GCM cipher (`Aes256GcmCipher`).
 - `nexora.cache` component: the `BaseCache` contract and an in-memory cache (`InMemoryCache`) with expiry and background cleanup.
+- `nexora.persistence` component: database access over SQLAlchemy (`Database`, `UnitOfWork`), `BaseModel`, `BaseRepository` and pagination (`Page`).
 
 [Unreleased]: https://github.com/josemaria-toro/nexora/commits/develop
