@@ -1,4 +1,5 @@
 import logging
+import os
 import re
 from pathlib import Path
 from typing import IO, override
@@ -19,6 +20,11 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
     alone, in a fresh file. If the rotation fails, the error goes to
     ``handleError`` and writing continues in the current file.
 
+    The directory is created with mode ``0o700`` and the file with mode ``0o600``
+    (both subject to the umask), and a file that is a symbolic link is never
+    opened. Characters that cannot be encoded as UTF-8, such as lone surrogates,
+    are written as backslash escapes instead of losing the record.
+
     The line, the attachment to ``logging`` and the handling of failures are those
     of ``BaseLogger``. Several processes must not write the same file. Call
     ``close`` to release the file.
@@ -31,6 +37,11 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
             be opened.
     """
 
+    _DIRECTORY_MODE = 0o700
+    _FILE_MODE = 0o600
+    _ENCODING = "utf-8"
+    _ERRORS = "backslashreplace"
+
     def __init__(self, options: FlatFileLoggerOptions) -> None:
         super().__init__(options)
         self._path = options.path
@@ -41,14 +52,20 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
             rf"{re.escape(stem)}\.(\d+){re.escape(self._suffix)}"
         )
         try:
-            self._path.parent.mkdir(parents=True, exist_ok=True)
+            self._path.parent.mkdir(
+                mode=self._DIRECTORY_MODE, parents=True, exist_ok=True
+            )
             self._stream = self._open()
-            self._size = self._path.stat().st_size
+            try:
+                self._size = os.fstat(self._stream.fileno()).st_size
+                self._last_number = self._highest_number()
+            except OSError:
+                self._stream.close()
+                raise
         except OSError:
             raise ConfigurationError(
                 f"The log file cannot be opened: {self._path}"
             ) from None
-        self._last_number = self._highest_number()
 
     @override
     def close(self) -> None:
@@ -69,12 +86,29 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
         return max(numbers, default=0)
 
     def _open(self) -> IO[str]:
-        return self._path.open("a", encoding="utf-8", newline="\n")
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+        descriptor = os.open(self._path, flags, self._FILE_MODE)
+        try:
+            return os.fdopen(
+                descriptor,
+                "a",
+                encoding=self._ENCODING,
+                errors=self._ERRORS,
+                newline="\n",
+            )
+        except BaseException:
+            os.close(descriptor)
+            raise
 
     def _rotate(self, record: logging.LogRecord) -> None:
+        try:
+            number = max(self._last_number, self._highest_number()) + 1
+        except OSError:
+            self.handleError(record)
+            return
         self._stream.close()
-        self._last_number = max(self._last_number, self._highest_number()) + 1
-        target = self._path.with_name(f"{self._stem}.{self._last_number}{self._suffix}")
+        self._last_number = number
+        target = self._path.with_name(f"{self._stem}.{number}{self._suffix}")
         try:
             self._path.rename(target)
             self._size = 0
@@ -85,7 +119,7 @@ class FlatFileLogger(BaseLogger[FlatFileLoggerOptions]):
     @override
     def _write(self, record: logging.LogRecord, line: str) -> None:
         data = line + "\n"
-        size = len(data.encode("utf-8"))
+        size = len(data.encode(self._ENCODING, self._ERRORS))
         if self._size > 0 and self._size + size > self._options.max_bytes:
             self._rotate(record)
         self._stream.write(data)

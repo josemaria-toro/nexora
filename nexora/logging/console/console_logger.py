@@ -11,7 +11,8 @@ class ConsoleLogger(BaseLogger[ConsoleLoggerOptions]):
 
     Records of severity ``ERROR`` and above go to standard error and the rest to
     standard output. The line, the attachment to ``logging`` and the handling of
-    failures are those of ``BaseLogger``.
+    failures are those of ``BaseLogger``. Characters that the encoding of the stream
+    cannot represent are written as backslash escapes instead of losing the record.
 
     Args:
         options: The options of the logger.
@@ -25,5 +26,9 @@ class ConsoleLogger(BaseLogger[ConsoleLoggerOptions]):
     @override
     def _write(self, record: logging.LogRecord, line: str) -> None:
         stream = self._stream_for(record)
-        stream.write(line + "\n")
+        encoding = getattr(stream, "encoding", None)
+        data = line + "\n"
+        if encoding:
+            data = data.encode(encoding, "backslashreplace").decode(encoding)
+        stream.write(data)
         stream.flush()
