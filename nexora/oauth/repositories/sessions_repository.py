@@ -47,6 +47,7 @@ class SessionsRepository(BaseRepository[SessionModel]):
         model.last_activity_at = now
         model.state_hash = None
         model.nonce_hash = None
+        model.browser_binding_hash = None
         model.code_verifier_encrypted = None
         return await self._save(model)
 

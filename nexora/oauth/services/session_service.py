@@ -21,7 +21,8 @@ class SessionService:
 
     A login starts as a ``PENDING`` session, becomes ``ACTIVE`` when it ends and is
     identified by an opaque cookie value. The database keeps only the SHA-256 of the
-    cookie, the state and the nonce, and the code verifier and the tokens encrypted.
+    cookie, the state, the nonce and the browser binding, and the code verifier and
+    the tokens encrypted.
     Nothing secret is written to a log or an error.
 
     Like the repository it uses, it flushes but never commits: the caller owns the
@@ -129,6 +130,25 @@ class SessionService:
         )
         return count
 
+    def binding_matches(self, session: SessionModel, binding: str | None) -> bool:
+        """Tell whether a value is the browser binding of a pending session.
+
+        Args:
+            session: The pending session.
+            binding: The value of the binding cookie, or ``None`` when it is missing.
+
+        Returns:
+            ``True`` only when the value hashes to the stored binding.
+        """
+        stored = session.browser_binding_hash
+        if stored is None or not binding:
+            logger.warning("Login binding missing: id=%s", session.id)
+            return False
+        if not hmac.compare_digest(stored, self._hash(binding)):
+            logger.warning("Login binding mismatch: id=%s", session.id)
+            return False
+        return True
+
     def code_verifier(self, session: SessionModel) -> str | None:
         """Return the decrypted code verifier of a pending session."""
         encrypted = session.code_verifier_encrypted
@@ -200,13 +220,14 @@ class SessionService:
             ip_address: The address of the client.
 
         Returns:
-            The pending session and the state, nonce and code verifier, which are
-            given only here.
+            The pending session and the state, nonce, code verifier and browser
+            binding, which are given only here.
         """
         now = self._clock()
         state = secrets.token_urlsafe(32)
         nonce = secrets.token_urlsafe(32)
         verifier = secrets.token_urlsafe(64)
+        binding = secrets.token_urlsafe(32)
         expires_at = now + self._options.login_timeout
         session = await self._sessions.insert(
             SessionModel(
@@ -216,13 +237,14 @@ class SessionService:
                 ip_address=ip_address,
                 state_hash=self._hash(state),
                 nonce_hash=self._hash(nonce),
+                browser_binding_hash=self._hash(binding),
                 code_verifier_encrypted=self._cipher.encrypt(verifier),
                 idle_expires_at=expires_at,
                 absolute_expires_at=expires_at,
             )
         )
         logger.debug("Login started: id=%s", session.id)
-        return LoginStart(session, state, nonce, verifier)
+        return LoginStart(session, state, nonce, verifier, binding)
 
     async def store_tokens(
         self,
