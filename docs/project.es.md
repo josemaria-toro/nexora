@@ -278,7 +278,20 @@ docker compose -f docker-compose.test.yml down -v
 Un wheel de Python llamado `nexora-<versión>`. Las versiones de producción coinciden con la etiqueta `v<major>.<minor>.<revision>` de `main`.
 
 ### Pipeline de CI
-Sin definir todavía.
+`.github/workflows/ci.yml` se ejecuta en cada push a `main` y `develop` y en cada pull request hacia ellas, con permisos de solo lectura y acciones fijadas a commits SHA.
+
+```mermaid
+flowchart LR
+    trigger([push o pull request]) --> verify
+    trigger --> secrets
+    subgraph verify [Job verify, entorno de pruebas en Docker]
+        direction LR
+        b[black] --> r[ruff] --> m[mypy] --> l[lint-imports] --> a[pip-audit] --> u[pytest] --> i[pytest integración]
+    end
+    secrets[Job secrets: gitleaks sobre todo el historial]
+```
+
+Que el workflow sea una comprobación de estado obligatoria en `main` y `develop` es un ajuste del repositorio. `.pre-commit-config.yaml` añade el hook de gitleaks (`pre-commit install`).
 
 ## 11. Despliegue
 
@@ -304,6 +317,8 @@ La librería se publica como wheel; no hay despliegue en ejecución. La reversi�
 - Inicio de sesión con Entra ID de `nexora.oauth`: cliente del proveedor de identidad (`EntraIdClient`) y router de login, callback y logout (`OAuthEntraIDRouter`).
 - `nexora.persistence`: concurrencia optimista opcional con `VersionedModel` (una columna `version`; `BaseRepository.update` lanza `ConflictError` cuando la `version` recibida está obsoleta o la fila cambió entretanto), y los campos opcionales de `DatabaseOptions` `pool_size`, `max_overflow`, `pool_timeout`, `pool_recycle` y `connect_timeout`, validados y pasados al motor.
 - `nexora.cryptography`: el formato de token versionado de `Aes256GcmCipher`: `encrypt(secret, context)` vincula el token a un contexto (base64 del byte de versión `0x01`, el nonce y el texto cifrado, con el contexto como datos asociados de AES-GCM) y `decrypt(token, context)` solo lo abre con ese mismo contexto. Sin contexto el formato no cambia.
+- Pipeline de CI (`.github/workflows/ci.yml`) que ejecuta black, ruff, mypy, import-linter, pip-audit, las pruebas unitarias con cobertura y las de integración en el entorno de pruebas Docker, y un análisis de gitleaks sobre todo el historial; más una configuración de pre-commit con el hook de gitleaks.
+- Empaquetado: se distribuye el marcador `py.typed` para que los consumidores obtengan la información de tipos, los metadatos del paquete (autores, palabras clave, clasificadores, URLs) están completos, el requisito de setuptools está acotado y `nexora.__version__` expone la versión instalada.
 
 ### Changed
 - `nexora.cache`: `InMemoryCache` mantiene una cota inferior de la caducidad más próxima y omite el recorrido de elementos caducados mientras ninguno pueda haber caducado, de modo que añadir a una caché llena de elementos vivos ya no recorre todos los elementos en cada llamada.
